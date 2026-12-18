@@ -1,0 +1,201 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Navbar from "./components/Navbar";
+import SearchForm from "./components/SearchForm";
+import SearchResults from "./components/SearchResults";
+import LoadingState from "./components/LoadingState";
+import ErrorState from "./components/ErrorState";
+import type { SearchResponse } from "./types/search";
+
+type Status = "idle" | "loading" | "success" | "error";
+const HISTORY_KEY = "discoverly:history";
+
+export default function Home() {
+  const [keyword, setKeyword] = useState("");
+  const [lastKeyword, setLastKeyword] = useState("");
+  const [status, setStatus] = useState<Status>("idle");
+  const [data, setData] = useState<SearchResponse | null>(null);
+  const [error, setError] = useState("");
+  const [demo, setDemo] = useState(false);
+  const [history, setHistory] = useState<string[]>([]);
+  const [cooldown, setCooldown] = useState(0);
+  const [switchLabel, setSwitchLabel] = useState("Switch source");
+  const [switching, setSwitching] = useState(false);
+  const busy = useRef(false); // blocks duplicate submissions while a request runs
+
+  useEffect(() => {
+    try {
+      setHistory(JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]"));
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
+  function saveHistory(q: string) {
+    const next = [q, ...history.filter((h) => h.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+    setHistory(next);
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  // Switch button: the server moves to the next search source (cyclic) and remembers it
+  async function switchSource() {
+    if (switching) return;
+    setSwitching(true);
+    try {
+      const res = await fetch("/api/credits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "next" }),
+      });
+      const json = await res.json().catch(() => null);
+      setSwitchLabel(!res.ok ? "Could not switch" : json?.changed ? "Switched" : "No other source available");
+    } catch {
+      setSwitchLabel("Could not switch");
+    }
+    setTimeout(() => {
+      setSwitchLabel("Switch source");
+      setSwitching(false);
+    }, 1500);
+  }
+
+  function clearHistory() {
+    setHistory([]);
+    try {
+      localStorage.removeItem(HISTORY_KEY);
+    } catch {}
+  }
+
+  async function runSearch(raw: string, refresh = false) {
+    const q = raw.trim();
+    if (busy.current) return;
+    if (q.length < 2) {
+      setError("Please enter at least 2 characters.");
+      setStatus("error");
+      return;
+    }
+    if (cooldown > 0 && !demo) {
+      setError(`Rate limit reached. Please wait ${cooldown}s before searching again.`);
+      setStatus("error");
+      return;
+    }
+
+    busy.current = true;
+    setLastKeyword(q);
+    setStatus("loading");
+    setError("");
+    if (!refresh) setData(null);
+
+    try {
+      const res = await fetch("/api/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keyword: q, demo, refresh }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (res.status === 429) setCooldown(Number(json?.retryAfter) || 30);
+        throw new Error(json?.error ?? "Search failed.");
+      }
+      setData(json as SearchResponse);
+      setStatus("success");
+      if (!demo) saveHistory(q);
+    } catch (e) {
+      const name = e instanceof Error ? e.name : "";
+      setError(
+        name === "TimeoutError"
+          ? "The search took too long. Please retry."
+          : e instanceof TypeError
+          ? "Network problem: could not reach the server. Check your connection."
+          : e instanceof Error
+          ? e.message
+          : "Unexpected error."
+      );
+      setStatus("error");
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  function clearAll() {
+    setKeyword("");
+    setLastKeyword("");
+    setData(null);
+    setError("");
+    setStatus("idle");
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white">
+      <Navbar />
+      <main className="mx-auto max-w-3xl px-4 pb-24 pt-14">
+        <div className="mb-8 text-center">
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
+            Discover the Right Websites and Applications
+          </h1>
+          <p className="mx-auto mt-3 max-w-xl text-slate-600">
+            Enter a keyword. We search the live web, evaluate every source, and rank the best matches for you.
+          </p>
+        </div>
+
+        <SearchForm
+          value={keyword}
+          onChange={setKeyword}
+          onSubmit={() => runSearch(keyword)}
+          onClear={clearAll}
+          loading={status === "loading"}
+          demo={demo}
+          onDemoChange={setDemo}
+          onSwitch={switchSource}
+          switchLabel={switchLabel}
+          switching={switching}
+        />
+
+        {cooldown > 0 && !demo && (
+          <p className="mt-3 text-sm text-amber-700">Rate limit active. New live searches unlock in {cooldown}s. Cached results still work.</p>
+        )}
+
+        {history.length > 0 && (
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            <span className="text-sm text-slate-500">Recent:</span>
+            {history.map((h) => (
+              <button
+                key={h}
+                disabled={status === "loading"}
+                onClick={() => {
+                  setKeyword(h);
+                  runSearch(h);
+                }}
+                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-sm text-slate-700 hover:border-indigo-300 hover:text-indigo-700 disabled:opacity-50"
+              >
+                {h}
+              </button>
+            ))}
+            <button onClick={clearHistory} className="text-sm text-slate-400 underline hover:text-slate-600">
+              Clear history
+            </button>
+          </div>
+        )}
+
+        <div className="mt-10">
+          {status === "loading" && !data && <LoadingState />}
+          {status === "error" && (
+            <ErrorState message={error} onRetry={lastKeyword ? () => runSearch(lastKeyword) : undefined} />
+          )}
+          {data && status !== "error" && (
+            <div className={status === "loading" ? "opacity-60" : ""}>
+              <SearchResults data={data} onRefresh={() => runSearch(lastKeyword, true)} busy={status === "loading"} />
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,88 @@
+"use client";
+
+interface Props {
+  value: string;
+  onChange: (v: string) => void;
+  onSubmit: () => void;
+  onClear: () => void;
+  loading: boolean;
+  demo: boolean;
+  onDemoChange: (v: boolean) => void;
+  onSwitch: () => void; // go to the next search source (cyclic)
+  switchLabel: string; // "Switch source" / "Switched" ...
+  switching: boolean;
+}
+
+export default function SearchForm({ value, onChange, onSubmit, onClear, loading, demo, onDemoChange, onSwitch, switchLabel, switching }: Props) {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault(); // Enter key submits through here
+        if (!loading) onSubmit();
+      }}
+      className="w-full"
+    >
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm focus-within:ring-2 focus-within:ring-indigo-500 sm:flex-row sm:items-center">
+        <div className="flex flex-1 items-center gap-3 px-3">
+          <svg className="h-5 w-5 shrink-0 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" strokeLinecap="round" />
+          </svg>
+          <input
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            disabled={loading}
+            maxLength={100}
+            placeholder="Enter a keyword to discover websites and applications..."
+            className="h-12 w-full bg-transparent text-base text-slate-900 placeholder-slate-400 outline-none disabled:opacity-60"
+            aria-label="Search keyword"
+          />
+        </div>
+        <div className="flex gap-2 px-1 pb-1 sm:pb-0">
+          <button
+            type="button"
+            onClick={onClear}
+            disabled={loading}
+            className="h-11 rounded-xl px-4 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+          >
+            Clear
+          </button>
+          <button
+            type="submit"
+            disabled={loading}
+            className="h-11 flex-1 rounded-xl bg-indigo-600 px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none"
+          >
+            {loading ? "Searching..." : "Search"}
+          </button>
+        </div>
+      </div>
+
+      <label className="mt-3 flex w-fit cursor-pointer items-center gap-2 text-sm text-slate-600">
+        <input
+          type="checkbox"
+          checked={demo}
+          onChange={(e) => onDemoChange(e.target.checked)}
+          disabled={loading}
+          className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+        />
+        Demo mode (sample data, no Groq calls)
+      </label>
+
+      <button
+        type="button"
+        onClick={onSwitch}
+        disabled={loading || switching}
+        title="Use the next search source"
+        className="mt-3 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-sm font-medium text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700 disabled:opacity-50"
+      >
+        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M17 3l4 4-4 4" />
+          <path d="M3 11V9a2 2 0 0 1 2-2h16" />
+          <path d="M7 21l-4-4 4-4" />
+          <path d="M21 13v2a2 2 0 0 1-2 2H3" />
+        </svg>
+        {switchLabel}
+      </button>
+    </form>
+  );
+}

@@ -1,0 +1,20 @@
+{
+  "settings": {
+    "mode": "manual",
+    "selected": "exa"
+  },
+  "usage": {
+    "tavily": {
+      "used": 0,
+      "cycleStart": "2026-12-01"
+    },
+    "exa": {
+      "used": 0,
+      "cycleStart": "2026-12-01"
+    },
+    "firecrawl": {
+      "used": 0,
+      "cycleStart": "2026-12-01"
+    }
+  }
+}
