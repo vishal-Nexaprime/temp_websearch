@@ -49,6 +49,6 @@ export async function POST(req: Request) {
   } catch (e: any) {
     if (e instanceof AppError) return fail(e.message, e.status, e.retryAfter);
     console.error("search failed:", e?.status, e?.message); // never log keys
-    return fail("Search failed. Please retry.", 502);
+        return fail("The server has no search API key. Add TAVILY_API_KEY, EXA_API_KEY or BRAVE_API_KEY.", 500);
   }
 }

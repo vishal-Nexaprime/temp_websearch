@@ -8,6 +8,8 @@ type Tool = {
   id: string;
   label: string;
   configured: boolean;
+  setupDone: boolean;
+  resetDay: number;
   limit: number;
   used: number;
   remaining: number;
@@ -17,6 +19,9 @@ type Tool = {
   refreshDate: string;
   daysToRefresh: number;
   exhausted: boolean;
+  searches: number;
+  lastUsedAt: string | null;
+  low: boolean;
 };
 type Status = { mode: "auto" | "manual"; selected: string; active: string | null; tools: Tool[] };
 
@@ -28,7 +33,7 @@ export default function CreditsPage() {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [edit, setEdit] = useState<Record<string, string>>({});
+  const [form, setForm] = useState<Record<string, { limit: string; remaining: string; resetDay: string }>>({});
 
   const call = useCallback(async (payload: Record<string, unknown>) => {
     setBusy(true);
@@ -51,6 +56,8 @@ export default function CreditsPage() {
 
   useEffect(() => {
     call({ action: "status" });
+    const t = setInterval(() => call({ action: "status" }), 15_000); // credits change as searches are made
+    return () => clearInterval(t);
   }, [call]);
 
   const tools = status?.tools ?? [];
@@ -71,7 +78,7 @@ export default function CreditsPage() {
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-slate-900">Search Credits</h1>
             <p className="mt-2 max-w-xl text-slate-600">
-              Free credits for every search source, how many are used and left, and when they refresh each month.
+              Credits update automatically: every search uses 5 credits, and they refresh every month.
             </p>
           </div>
           <button
@@ -85,6 +92,18 @@ export default function CreditsPage() {
 
         {error && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
         {!status && !error && <p className="mt-10 text-slate-500">Loading credits...</p>}
+
+        {status && tools.some((t) => t.configured && t.low) && (
+          <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Low credits: {tools.filter((t) => t.configured && t.low).map((t) => `${t.label} (${t.remaining} left)`).join(", ")}.
+            Auto mode will move to the next tool when one runs out.
+          </p>
+        )}
+        {status && tools.filter((t) => t.configured).length > 0 && tools.filter((t) => t.configured).every((t) => t.exhausted) && (
+          <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            All tools are out of credits. They refresh automatically on their refresh dates.
+          </p>
+        )}
 
         {status && (
           <>
@@ -146,6 +165,8 @@ export default function CreditsPage() {
                         <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-medium text-indigo-700">In use</span>
                       ) : t.exhausted ? (
                         <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-700">No credits</span>
+                      ) : t.low ? (
+                        <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-medium text-orange-700">Low</span>
                       ) : (
                         <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700">Ready</span>
                       )}
@@ -179,6 +200,18 @@ export default function CreditsPage() {
                           <span className="block text-xs font-normal text-slate-400">in {t.daysToRefresh} days</span>
                         </dd>
                       </div>
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">Searches this month</dt>
+                        <dd className="font-semibold text-slate-900">{nf.format(t.searches)}</dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">Last used</dt>
+                        <dd className="text-right text-slate-900">
+                          {t.lastUsedAt
+                            ? new Date(t.lastUsedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+                            : "Never"}
+                        </dd>
+                      </div>
                     </dl>
 
                     {manual && (
@@ -195,30 +228,55 @@ export default function CreditsPage() {
                       </button>
                     )}
 
-                    <details className="mt-4 text-sm">
-                      <summary className="cursor-pointer text-slate-500 hover:text-slate-700">Correct used credits</summary>
+                    {!t.setupDone && (
                       <form
-                        className="mt-2 flex gap-2"
+                        className="mt-4 space-y-2 rounded-xl border border-dashed border-slate-300 p-3 text-sm"
                         onSubmit={(e) => {
                           e.preventDefault();
-                          const v = Number(edit[t.id]);
-                          if (Number.isFinite(v) && v >= 0) call({ action: "setUsed", tool: t.id, used: v });
+                          const f = form[t.id];
+                          if (!f) return;
+                          call({
+                            action: "setup",
+                            tool: t.id,
+                            limit: Number(f.limit),
+                            remaining: Number(f.remaining),
+                            resetDay: Number(f.resetDay || 1),
+                          });
                         }}
                       >
-                        <input
-                          type="number"
-                          min={0}
-                          placeholder={String(t.used)}
-                          value={edit[t.id] ?? ""}
-                          onChange={(e) => setEdit((s) => ({ ...s, [t.id]: e.target.value }))}
-                          className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
-                        />
-                        <button type="submit" disabled={busy} className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
-                          Save
+                        <p className="font-medium text-slate-700">One-time setup</p>
+                        {(
+                          [
+                            ["limit", "Monthly credits", "e.g. 1000"],
+                            ["remaining", "Credits left now", "e.g. 850"],
+                            ["resetDay", "Refresh day of month (1-28)", "e.g. 1"],
+                          ] as const
+                        ).map(([k, label, ph]) => (
+                          <label key={k} className="block text-xs text-slate-500">
+                            {label}
+                            <input
+                              type="number"
+                              min={k === "resetDay" ? 1 : 0}
+                              max={k === "resetDay" ? 28 : undefined}
+                              required={k !== "resetDay"}
+                              placeholder={ph}
+                              value={form[t.id]?.[k] ?? ""}
+                              onChange={(e) =>
+                                setForm((s) => ({
+                                  ...s,
+                                  [t.id]: { ...(s[t.id] ?? { limit: "", remaining: "", resetDay: "" }), [k]: e.target.value },
+                                }))
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                          </label>
+                        ))}
+                        <button type="submit" disabled={busy} className="w-full rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                          Save starting credits
                         </button>
+                        <p className="text-xs text-slate-400">Entered once. After that, 5 credits are used per search and credits reset every month automatically.</p>
                       </form>
-                      <p className="mt-1 text-xs text-slate-400">Use this to match the number shown in the provider's dashboard.</p>
-                    </details>
+                    )}
                   </article>
                 );
               })}

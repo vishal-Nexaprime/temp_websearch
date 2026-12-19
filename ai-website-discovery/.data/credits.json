@@ -3,18 +3,33 @@
     "mode": "manual",
     "selected": "exa"
   },
-  "usage": {
+  "tools": {
     "tavily": {
-      "used": 0,
-      "cycleStart": "2026-12-01"
+      "limit": 1000,
+      "used": 49,
+      "resetDay": 1,
+      "cycleStart": "2026-12-01",
+      "configuredByUser": true,
+      "searches": 1,
+      "lastUsedAt": "2026-12-18T11:55:47.321Z"
     },
     "exa": {
-      "used": 0,
-      "cycleStart": "2026-12-01"
+      "limit": 2500,
+      "used": 110,
+      "resetDay": 16,
+      "cycleStart": "2026-12-16",
+      "configuredByUser": true,
+      "searches": 1,
+      "lastUsedAt": "2026-12-18T11:52:28.596Z"
     },
     "firecrawl": {
-      "used": 0,
-      "cycleStart": "2026-12-01"
+      "limit": 1000,
+      "used": 5,
+      "resetDay": 18,
+      "cycleStart": "2026-12-18",
+      "configuredByUser": true,
+      "searches": 1,
+      "lastUsedAt": "2026-12-18T11:23:00.168Z"
     }
   }
 }

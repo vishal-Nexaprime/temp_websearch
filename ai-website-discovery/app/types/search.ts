@@ -12,7 +12,7 @@ export type ResultType =
   | "Website";
 
 
-
+export type SearchProvider = "auto" | "tavily" | "exa" | "firecrawl";
 export interface PublicResult {
   rank: number; // single overall rank
   url: string;

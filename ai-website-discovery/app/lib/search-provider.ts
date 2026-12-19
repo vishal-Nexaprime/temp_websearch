@@ -1,6 +1,7 @@
 import { normalizeUrl } from "./url-validation";
 import { AppError, assertNotBlocked, blockFor, blockedFor, retryAfterSeconds } from "./guard";
 import { getJobs, classify, type Job } from "./sources";
+import { autoCandidates, markExhausted, recordSearch } from "./credits";
 import type { ResultType, SearchProvider } from "../types/search";
 
 export interface RawResult {
@@ -20,27 +21,16 @@ interface Hit {
 type ProviderId = Exclude<SearchProvider, "auto">;
 
 // Auto mode tries them in this order; when one runs out of credits it moves to the next
-const AUTO_ORDER: ProviderId[] = ["tavily", "exa", "brave"];
+const AUTO_ORDER: ProviderId[] = ["tavily", "exa", "firecrawl"];
 
 const META: Record<ProviderId, { label: string; env: string }> = {
   tavily: { label: "Tavily", env: "TAVILY_API_KEY" },
   exa: { label: "Exa", env: "EXA_API_KEY" },
-  brave: { label: "Brave", env: "BRAVE_API_KEY" },
+  firecrawl: { label: "Firecrawl", env: "FIRECRAWL_API_KEY" },
 };
 
 const QUOTA_BLOCK_SECONDS = 3600; // Auto mode skips a provider this long after its credits end
 const quotaKey = (id: ProviderId) => `${id}:quota`;
-
-// Brave's free plan allows 1 request per second. All Brave calls are queued through this gate.
-const BRAVE_GAP_MS = Number(process.env.BRAVE_MIN_INTERVAL_MS ?? 1100);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function braveSlot() {
-  const g = globalThis as any;
-  const now = Date.now();
-  const at = Math.max(now, g.__braveNext ?? 0);
-  g.__braveNext = at + BRAVE_GAP_MS;
-  if (at > now) await sleep(at - now);
-}
 
 function readKey(id: ProviderId): string | null {
   const { env } = META[id];
@@ -49,19 +39,6 @@ function readKey(id: ProviderId): string | null {
   if (/[\s=\"']/.test(key))
     throw new AppError("MALFORMED_SEARCH_KEY", 500, `${env} on the server is malformed. Use only the key value.`);
   return key;
-}
-
-// Brave has no include/exclude parameters, so domains go into the query as site: operators.
-// Brave limits queries to 400 characters, so exclusions are added only while they fit.
-function braveQuery(job: Job, keyword: string): string {
-  let q = job.query(keyword);
-  if (job.include?.length) q += ` (${job.include.map((d) => `site:${d}`).join(" OR ")})`;
-  for (const d of job.exclude ?? []) {
-    const next = `${q} -site:${d}`;
-    if (next.length > 390) break;
-    q = next;
-  }
-  return q.slice(0, 400);
 }
 
 function build(id: ProviderId, key: string, job: Job, keyword: string): { url: string; init: RequestInit } {
@@ -104,14 +81,20 @@ function build(id: ProviderId, key: string, job: Job, keyword: string): { url: s
     };
   }
 
-  const params = new URLSearchParams({
-    q: braveQuery(job, keyword),
-    count: String(n),
-    text_decorations: "false",
-  });
+  // Firecrawl v2 search: titles, descriptions and URLs only (no page scraping, so no extra credits)
   return {
-    url: `https://api.search.brave.com/res/v1/web/search?${params.toString()}`,
-    init: { method: "GET", headers: { Accept: "application/json", "X-Subscription-Token": key } },
+    url: "https://api.firecrawl.dev/v2/search",
+    init: {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        query: job.query(keyword),
+        limit: n,
+        sources: ["web"],
+        ...(job.include ? { includeDomains: job.include } : {}),
+        ...(job.exclude ? { excludeDomains: job.exclude } : {}),
+      }),
+    },
   };
 }
 
@@ -124,7 +107,9 @@ function parse(id: ProviderId, json: any): { url: any; title: any; snippet: any 
       title: r?.title,
       snippet: Array.isArray(r?.highlights) ? r.highlights.join(" ") : r?.text ?? r?.summary,
     }));
-  return (json?.web?.results ?? []).map((r: any) => ({ url: r?.url, title: r?.title, snippet: r?.description }));
+  // firecrawl: data.web[] with url, title, description
+  const web = Array.isArray(json?.data?.web) ? json.data.web : Array.isArray(json?.data) ? json.data : [];
+  return web.map((r: any) => ({ url: r?.url, title: r?.title, snippet: r?.description ?? r?.snippet }));
 }
 
 const clean = (v: unknown) =>
@@ -144,22 +129,21 @@ async function failFrom(id: ProviderId, res: Response): Promise<never> {
   if (res.status === 401 || res.status === 403)
     throw new AppError("BAD_SEARCH_KEY", 502, `The ${label} API key was rejected. Check ${env}.`);
 
-  const braveMonthlyLeft = id === "brave" ? (res.headers.get("x-ratelimit-remaining") ?? "").split(",")[1]?.trim() : undefined;
   const quota =
-    res.status === 402 ||
+    res.status === 402 || // Firecrawl: payment required / out of credits
     res.status === 432 || // Tavily: plan usage limit
     res.status === 433 || // Tavily: pay-as-you-go limit
     (res.status === 429 &&
-      (/credit|quota|billing|usage limit|plan.s (set )?usage|insufficient/i.test(text) || braveMonthlyLeft === "0"));
+      /credit|quota|billing|usage limit|plan.s (set )?usage|insufficient/i.test(text));
 
   if (quota) {
     blockFor(quotaKey(id), QUOTA_BLOCK_SECONDS);
+    markExhausted(id); // the provider itself says credits are over -> show 0 left on the Credits page
     throw new AppError("QUOTA_EXHAUSTED", 402, `${label} credits are finished. Switch the search source to another tool.`);
   }
 
   if (res.status === 429) {
-    const reset = id === "brave" ? Number((res.headers.get("x-ratelimit-reset") ?? "").split(",")[0]) : NaN;
-    const s = Number.isFinite(reset) && reset > 0 ? Math.ceil(reset) : retryAfterSeconds({ headers: res.headers });
+    const s = retryAfterSeconds({ headers: res.headers });
     blockFor(id, s);
     throw new AppError("RATE_LIMITED", 429, `${label} limit reached. Try again in ${s}s.`, s);
   }
@@ -171,7 +155,6 @@ async function searchOne(id: ProviderId, key: string, job: Job, keyword: string)
   const { url, init } = build(id, key, job, keyword);
   let res: Response;
   try {
-    if (id === "brave") await braveSlot();
     res = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000), cache: "no-store" });
   } catch (e: any) {
     throw new AppError(
@@ -240,15 +223,18 @@ async function runProvider(id: ProviderId, key: string, keyword: string): Promis
 }
 
 /**
- * provider = "tavily" | "exa" | "brave"  -> use only that tool (errors are shown to the user)
- * provider = "auto"                      -> Tavily first; when its credits end, Exa; then Brave
+ * provider = "tavily" | "exa" | "firecrawl"  -> use only that tool (errors are shown to the user)
+ * provider = "auto"                          -> Tavily first; when its credits end, Exa; then Firecrawl
  */
 export async function searchWeb(
   keyword: string,
   provider: SearchProvider = "auto"
 ): Promise<{ results: RawResult[]; provider: ProviderId }> {
   const auto = provider === "auto";
-  const chain: ProviderId[] = auto ? AUTO_ORDER : [provider];
+  // Auto mode only tries tools that still have at least 5 credits (one search) left this month
+  const chain: ProviderId[] = auto ? AUTO_ORDER.filter((id) => (autoCandidates() as string[]).includes(id)) : [provider];
+  if (auto && chain.length === 0)
+    throw new AppError("QUOTA_EXHAUSTED", 402, "No search credits left on any tool. They refresh automatically next month.");
 
   let configured = 0;
   let lastError: AppError | null = null;
@@ -274,6 +260,7 @@ export async function searchWeb(
       }
 
       const results = await runProvider(id, key, keyword);
+      recordSearch(id); // every successful search uses 5 credits of the tool that served it
       return { results, provider: id };
     } catch (e) {
       if (!auto) throw e;
@@ -285,7 +272,7 @@ export async function searchWeb(
   if (lastError)
     throw new AppError(lastError.code, lastError.status, `All search sources failed. Last error: ${lastError.message}`, lastError.retryAfter);
   if (configured === 0)
-    throw new AppError("MISSING_SEARCH_KEY", 500, "The server has no search API key. Add TAVILY_API_KEY, EXA_API_KEY or BRAVE_API_KEY.");
+    throw new AppError("MISSING_SEARCH_KEY", 500, "The server has no search API key. Add TAVILY_API_KEY, EXA_API_KEY or FIRECRAWL_API_KEY.");
   const w = Math.min(...waits);
   throw new AppError("RATE_LIMITED", 429, `All search sources are limited right now. Try again in ${w}s.`, w);
 }
