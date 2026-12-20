@@ -30,11 +30,25 @@ const envNum = (name: string, dflt: number) => {
   return raw !== undefined && raw.trim() !== "" && Number.isFinite(v) ? v : dflt;
 };
 
-export function rankResults(items: Scored[]): PublicResult[] {
+/**
+ * Joins the results already held for a keyword with newly scored ones.
+ * The same URL is kept once, with its HIGHER score. Only the best `cap` entries are remembered.
+ */
+export function mergePool(previous: Scored[], incoming: Scored[], cap = 100): Scored[] {
+  const best = new Map<string, Scored>();
+  for (const item of [...previous, ...incoming]) {
+    const old = best.get(item.url);
+    if (!old || finalScore(item) > finalScore(old)) best.set(item.url, item);
+  }
+  return [...best.values()].sort((a, b) => finalScore(b) - finalScore(a)).slice(0, cap);
+}
+
+/** limit = how many results the person asked to see (3-50). Without it the MAX_FINAL_RESULTS setting is used. */
+export function rankResults(items: Scored[], limit?: number): PublicResult[] {
   const showScore = process.env.SHOW_SCORES === "true";
   const minScore = envNum("MIN_SCORE", 2);
-  const maxFinal = envNum("MAX_FINAL_RESULTS", 20);
-  const MIN_KEEP = 5; // a niche keyword never returns an empty page
+  const maxFinal = limit ?? envNum("MAX_FINAL_RESULTS", 20);
+  const MIN_KEEP = Math.min(5, maxFinal); // a niche keyword never returns an empty page
 
   const sorted = items
     .map((i) => ({ ...i, score: finalScore(i) }))

@@ -9,6 +9,12 @@ type Tool = {
   label: string;
   configured: boolean;
   setupDone: boolean;
+  needsSetup: boolean;
+  source: "api" | "local";
+  syncedAt: string | null;
+  syncError: string | null;
+  refreshKind: "api" | "assumed" | "none";
+  balanceUsd: number | null;
   resetDay: number;
   limit: number;
   used: number;
@@ -16,8 +22,8 @@ type Tool = {
   costPerSearch: number;
   searchesLeft: number;
   cycleStart: string;
-  refreshDate: string;
-  daysToRefresh: number;
+  refreshDate: string | null;
+  daysToRefresh: number | null;
   exhausted: boolean;
   searches: number;
   lastUsedAt: string | null;
@@ -78,15 +84,15 @@ export default function CreditsPage() {
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-slate-900">Search Credits</h1>
             <p className="mt-2 max-w-xl text-slate-600">
-              Credits update automatically: every search uses 5 credits, and they refresh every month.
+              Credits are read automatically from each tool's own account. Between reads, every search takes 5 credits.
             </p>
           </div>
           <button
-            onClick={() => call({ action: "status" })}
+            onClick={() => call({ action: "sync" })}
             disabled={busy}
             className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:border-indigo-300 disabled:opacity-50"
           >
-            {busy ? "Loading..." : "Refresh"}
+            {busy ? "Reading..." : "Read from providers"}
           </button>
         </div>
 
@@ -181,6 +187,19 @@ export default function CreditsPage() {
                     <div className="mt-1 text-xs text-slate-500">
                       {nf.format(t.used)} of {nf.format(t.limit)} credits used
                     </div>
+                    {t.configured && (
+                      <div className="mt-1 text-xs">
+                        {t.source === "api" ? (
+                          <span className="text-emerald-700">
+                            Live from {t.label}
+                            {t.syncedAt ? ` · read ${new Date(t.syncedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : ""}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Estimated by this app (the tool gives no balance to this key)</span>
+                        )}
+                        {t.syncError && <span className="block text-amber-700">{t.syncError}</span>}
+                      </div>
+                    )}
 
                     <dl className="mt-4 space-y-2 text-sm">
                       <div className="flex justify-between">
@@ -196,10 +215,20 @@ export default function CreditsPage() {
                       <div className="flex justify-between">
                         <dt className="text-slate-500">Refreshes on</dt>
                         <dd className="text-right font-semibold text-slate-900">
-                          {fmtDate(t.refreshDate)}
-                          <span className="block text-xs font-normal text-slate-400">in {t.daysToRefresh} days</span>
+                          {t.refreshDate ? fmtDate(t.refreshDate) : "Does not refresh"}
+                          <span className="block text-xs font-normal text-slate-400">
+                            {t.refreshDate
+                              ? `in ${t.daysToRefresh} days${t.refreshKind === "assumed" ? " (monthly, not reported by the tool)" : ""}`
+                              : "free plan credits are one-time"}
+                          </span>
                         </dd>
                       </div>
+                      {t.balanceUsd !== null && (
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Account balance</dt>
+                          <dd className="font-semibold text-slate-900">${t.balanceUsd.toFixed(2)}</dd>
+                        </div>
+                      )}
                       <div className="flex justify-between">
                         <dt className="text-slate-500">Searches this month</dt>
                         <dd className="font-semibold text-slate-900">{nf.format(t.searches)}</dd>
@@ -228,7 +257,7 @@ export default function CreditsPage() {
                       </button>
                     )}
 
-                    {!t.setupDone && (
+                    {t.configured && t.needsSetup && (
                       <form
                         className="mt-4 space-y-2 rounded-xl border border-dashed border-slate-300 p-3 text-sm"
                         onSubmit={(e) => {
@@ -245,6 +274,7 @@ export default function CreditsPage() {
                         }}
                       >
                         <p className="font-medium text-slate-700">One-time setup</p>
+                        <p className="text-xs text-slate-400">{t.label} cannot be read automatically with this key. Type the numbers once.</p>
                         {(
                           [
                             ["limit", "Monthly credits", "e.g. 1000"],

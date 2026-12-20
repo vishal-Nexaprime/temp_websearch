@@ -5,9 +5,9 @@ export type ToolId = "tavily" | "exa" | "firecrawl";
 export type Mode = "auto" | "manual";
 
 // Auto mode uses the tools in this order, moving on when one has too few credits left
-export const TOOL_ORDER: ToolId[] = ["tavily", "exa","firecrawl"];
+export const TOOL_ORDER: ToolId[] = ["tavily", "exa", "firecrawl"];
 
-// Every search uses exactly this many credits from the tool that served it
+// Every search uses exactly this many credits from the tool that served it (local estimate between syncs)
 export const CREDITS_PER_SEARCH = 5;
 
 const LABELS: Record<ToolId, { label: string; env: string }> = {
@@ -21,14 +21,22 @@ export const anyConfigured = () => TOOL_ORDER.some(isConfigured);
 export const costPerSearch = (_id?: ToolId) => CREDITS_PER_SEARCH;
 
 // ---------- storage (JSON file; falls back to memory if the disk is read-only) ----------
+export type RefreshKind = "api" | "assumed" | "none";
+
 interface ToolState {
-  limit: number; // monthly credits entered manually at the start (restored every month)
+  limit: number; // credits for the cycle (from the provider when synced, otherwise typed once)
   used: number; // credits used in the current cycle
-  resetDay: number; // day of month (1-28) when credits refresh
-  cycleStart: string; // YYYY-MM-DD of the current cycle
-  configuredByUser: boolean; // true once the starting credits were entered
+  resetDay: number; // day of month (1-28) used when the provider gives no refresh date
+  cycleStart: string; // YYYY-MM-DD of the current local cycle
+  configuredByUser: boolean; // true once the starting credits were typed (only needed when no API sync exists)
   searches: number; // searches made this month
   lastUsedAt: string | null; // ISO time of the last search
+  source: "api" | "local"; // where limit/used come from
+  syncedAt: string | null; // ISO time of the last successful read from the provider
+  syncError: string | null; // last sync problem (never contains keys)
+  refreshAt: string | null; // YYYY-MM-DD refresh date reported by the provider
+  refreshKind: RefreshKind; // api = from provider, assumed = monthly on resetDay, none = does not refresh
+  balanceUsd: number | null; // Exa team balance in USD (only with EXA_SERVICE_KEY)
 }
 interface Store {
   settings: { mode: Mode; selected: ToolId };
@@ -45,7 +53,7 @@ function cycleOf(resetDay: number, now = new Date()) {
   return { start: start.toISOString().slice(0, 10), next: next.toISOString().slice(0, 10) };
 }
 
-const DEFAULT_LIMIT: Record<ToolId, number> = { tavily: 1000, exa: 2500, firecrawl: 2000 };
+const DEFAULT_LIMIT: Record<ToolId, number> = { tavily: 1000, exa: 1000, firecrawl: 500 };
 
 function freshTool(id: ToolId): ToolState {
   return {
@@ -56,6 +64,12 @@ function freshTool(id: ToolId): ToolState {
     configuredByUser: false,
     searches: 0,
     lastUsedAt: null,
+    source: "local",
+    syncedAt: null,
+    syncError: null,
+    refreshAt: null,
+    refreshKind: "assumed",
+    balanceUsd: null,
   };
 }
 
@@ -97,6 +111,12 @@ function load(): Store {
             configuredByUser: Boolean(t.configuredByUser),
             searches: Math.max(0, Math.floor(Number(t.searches) || 0)),
             lastUsedAt: typeof t.lastUsedAt === "string" ? t.lastUsedAt : null,
+            source: t.source === "api" ? "api" : "local",
+            syncedAt: typeof t.syncedAt === "string" ? t.syncedAt : null,
+            syncError: typeof t.syncError === "string" ? t.syncError : null,
+            refreshAt: typeof t.refreshAt === "string" ? t.refreshAt : null,
+            refreshKind: t.refreshKind === "api" || t.refreshKind === "none" ? t.refreshKind : "assumed",
+            balanceUsd: Number.isFinite(t.balanceUsd) ? t.balanceUsd : null,
           };
         }
       }
@@ -106,14 +126,16 @@ function load(): Store {
     g.__creditStore = s;
   }
   const s: Store = g.__creditStore;
-  // A new month started for a tool -> credits are restored to the starting amount automatically
+  // Local monthly reset, only for tools whose numbers are NOT read from the provider
   let changed = false;
   for (const id of TOOL_ORDER) {
-    const c = cycleOf(s.tools[id].resetDay).start;
-    if (s.tools[id].cycleStart !== c) {
-      s.tools[id].used = 0;
-      s.tools[id].searches = 0;
-      s.tools[id].cycleStart = c;
+    const t = s.tools[id];
+    if (t.source === "api") continue;
+    const c = cycleOf(t.resetDay).start;
+    if (t.cycleStart !== c) {
+      t.used = 0;
+      t.searches = 0;
+      t.cycleStart = c;
       changed = true;
     }
   }
@@ -123,7 +145,12 @@ function load(): Store {
 
 // ---------- reading ----------
 const remainingOf = (id: ToolId, s = load()) => Math.max(0, s.tools[id].limit - s.tools[id].used);
-const hasCredits = (id: ToolId) => isConfigured(id) && remainingOf(id) >= CREDITS_PER_SEARCH;
+const hasCredits = (id: ToolId) => {
+  const t = load().tools[id];
+  if (!isConfigured(id)) return false;
+  if (id === "exa" && t.balanceUsd !== null && t.balanceUsd <= 0) return false; // real balance says empty
+  return remainingOf(id) >= CREDITS_PER_SEARCH;
+};
 
 export function getSettings() {
   return { ...load().settings };
@@ -144,7 +171,11 @@ export interface ToolStatus {
   id: ToolId;
   label: string;
   configured: boolean;
-  setupDone: boolean; // starting credits were entered
+  setupDone: boolean; // numbers known: read from the provider or typed once
+  needsSetup: boolean; // no API sync possible and nothing typed yet
+  source: "api" | "local";
+  syncedAt: string | null;
+  syncError: string | null;
   limit: number;
   used: number;
   remaining: number;
@@ -152,12 +183,14 @@ export interface ToolStatus {
   searchesLeft: number;
   resetDay: number;
   cycleStart: string;
-  refreshDate: string;
-  daysToRefresh: number;
+  refreshKind: RefreshKind;
+  refreshDate: string | null;
+  daysToRefresh: number | null;
   exhausted: boolean;
   searches: number;
   lastUsedAt: string | null;
   low: boolean; // 20% or less of the credits are left
+  balanceUsd: number | null;
 }
 
 export function getStatus() {
@@ -165,26 +198,34 @@ export function getStatus() {
   const today = Date.parse(new Date().toISOString().slice(0, 10));
   const tools: ToolStatus[] = TOOL_ORDER.map((id) => {
     const t = s.tools[id];
-    const cyc = cycleOf(t.resetDay);
     const remaining = remainingOf(id, s);
+    const refreshDate =
+      t.refreshKind === "none" ? null : t.refreshKind === "api" && t.refreshAt ? t.refreshAt : cycleOf(t.resetDay).next;
+    const exhaustedByBalance = id === "exa" && t.balanceUsd !== null && t.balanceUsd <= 0;
     return {
       id,
       label: LABELS[id].label,
       configured: isConfigured(id),
-      setupDone: t.configuredByUser,
+      setupDone: t.source === "api" || t.configuredByUser,
+      needsSetup: t.source !== "api" && !t.configuredByUser,
+      source: t.source,
+      syncedAt: t.syncedAt,
+      syncError: t.syncError,
       limit: t.limit,
       used: Math.min(t.used, t.limit),
       remaining,
       costPerSearch: CREDITS_PER_SEARCH,
       searchesLeft: Math.floor(remaining / CREDITS_PER_SEARCH),
       resetDay: t.resetDay,
-      cycleStart: cyc.start,
-      refreshDate: cyc.next,
-      daysToRefresh: Math.max(0, Math.round((Date.parse(cyc.next) - today) / 86_400_000)),
-      exhausted: remaining < CREDITS_PER_SEARCH,
+      cycleStart: cycleOf(t.resetDay).start,
+      refreshKind: t.refreshKind,
+      refreshDate,
+      daysToRefresh: refreshDate ? Math.max(0, Math.round((Date.parse(refreshDate) - today) / 86_400_000)) : null,
+      exhausted: remaining < CREDITS_PER_SEARCH || exhaustedByBalance,
       searches: t.searches,
       lastUsedAt: t.lastUsedAt,
       low: remaining >= CREDITS_PER_SEARCH && t.limit > 0 && remaining / t.limit <= 0.2,
+      balanceUsd: t.balanceUsd,
     };
   });
   const active = s.settings.mode === "auto" ? autoCandidates()[0] ?? null : s.settings.selected;
@@ -192,7 +233,7 @@ export function getStatus() {
 }
 
 // ---------- writing ----------
-/** Called after every successful search: takes 5 credits from the tool that served it */
+/** Called after every successful search: takes 5 credits locally until the next sync corrects it */
 export function recordSearch(id: ToolId) {
   const s = load();
   s.tools[id].used += CREDITS_PER_SEARCH;
@@ -201,22 +242,56 @@ export function recordSearch(id: ToolId) {
   save(s);
 }
 
-/** The provider said "no credits": mark the whole month as used */
+/** The provider said "no credits": mark the whole cycle as used */
 export function markExhausted(id: ToolId) {
   const s = load();
   s.tools[id].used = Math.max(s.tools[id].used, s.tools[id].limit);
   save(s);
 }
 
-/** One-time starting values typed by the owner. After this the numbers only change through searches. */
+/** Real numbers read from the provider (see credit-sync.ts) */
+export function applySync(
+  id: ToolId,
+  d: { limit: number; used: number; refreshAt: string | null; refreshKind: RefreshKind; resetDay?: number }
+) {
+  const s = load();
+  const t = s.tools[id];
+  t.limit = Math.max(0, Math.round(d.limit));
+  t.used = Math.min(t.limit, Math.max(0, Math.round(d.used)));
+  t.source = "api";
+  t.syncedAt = new Date().toISOString();
+  t.syncError = null;
+  t.refreshAt = d.refreshAt;
+  t.refreshKind = d.refreshKind;
+  if (d.resetDay) t.resetDay = Math.min(28, Math.max(1, Math.floor(d.resetDay)));
+  save(s);
+}
+
+/** Exa only: the team balance in USD */
+export function applyBalance(id: ToolId, usd: number) {
+  const s = load();
+  s.tools[id].balanceUsd = usd;
+  s.tools[id].syncedAt = new Date().toISOString();
+  s.tools[id].syncError = null;
+  save(s);
+}
+
+export function applySyncError(id: ToolId, message: string) {
+  const s = load();
+  s.tools[id].syncError = message.slice(0, 160);
+  save(s);
+}
+
+/** One-time typed values. Only for tools that cannot be read from the provider (Exa without a service key). */
 export function setupTool(id: ToolId, limit: number, remaining: number, resetDay: number) {
   const s = load();
   const t = s.tools[id];
-  if (t.configuredByUser) return false; // starting values can be entered only once
+  if (t.configuredByUser || t.source === "api") return false;
   t.limit = Math.max(0, Math.round(limit));
   t.used = Math.max(0, t.limit - Math.max(0, Math.round(remaining)));
   t.resetDay = Math.min(28, Math.max(1, Math.floor(resetDay)));
   t.cycleStart = cycleOf(t.resetDay).start;
+  t.refreshKind = "assumed";
   t.configuredByUser = true;
   save(s);
   return true;

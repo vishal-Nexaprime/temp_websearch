@@ -29,6 +29,10 @@ export interface SearchMeta {
   tokens?: number;
   cachedAt?: number;
   provider?: string;
+  round?: number; // 0 = first search, 1+ = number of refreshes
+  added?: number; // results of the latest refresh that entered the list
+  noNew?: boolean; // the latest refresh found nothing new
+  poolSize?: number; // results held for this keyword (the list shows the best of them
 }
 
 export interface SearchResponse {

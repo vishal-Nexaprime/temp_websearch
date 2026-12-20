@@ -10,6 +10,7 @@ import type { SearchResponse } from "./types/search";
 
 type Status = "idle" | "loading" | "success" | "error";
 const HISTORY_KEY = "discoverly:history";
+const LIMIT_KEY = "discoverly:limit";
 
 export default function Home() {
   const [keyword, setKeyword] = useState("");
@@ -18,6 +19,7 @@ export default function Home() {
   const [data, setData] = useState<SearchResponse | null>(null);
   const [error, setError] = useState("");
   const [demo, setDemo] = useState(false);
+  const [limit, setLimit] = useState(10); // how many results to show (3-50)
   const [history, setHistory] = useState<string[]>([]);
   const [cooldown, setCooldown] = useState(0);
   const [switchLabel, setSwitchLabel] = useState("Switch source");
@@ -27,6 +29,8 @@ export default function Home() {
   useEffect(() => {
     try {
       setHistory(JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]"));
+      const saved = Number(localStorage.getItem(LIMIT_KEY));
+      if (Number.isFinite(saved) && saved >= 3 && saved <= 50) setLimit(saved);
     } catch {}
   }, []);
 
@@ -72,7 +76,7 @@ export default function Home() {
     } catch {}
   }
 
-  async function runSearch(raw: string, refresh = false) {
+  async function runSearch(raw: string, refresh = false, opts?: { limit?: number; keep?: boolean }) {
     const q = raw.trim();
     if (busy.current) return;
     if (q.length < 2) {
@@ -90,13 +94,13 @@ export default function Home() {
     setLastKeyword(q);
     setStatus("loading");
     setError("");
-    if (!refresh) setData(null);
+    if (!refresh && !opts?.keep) setData(null);
 
     try {
       const res = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keyword: q, demo, refresh }),
+        body: JSON.stringify({ keyword: q, demo, refresh, limit: opts?.limit ?? limit }),
         signal: AbortSignal.timeout(45_000),
       });
       const json = await res.json().catch(() => null);
@@ -122,6 +126,15 @@ export default function Home() {
     } finally {
       busy.current = false;
     }
+  }
+
+  // changing the count re-cuts the held results; it costs no credits while the results are still cached
+  function changeLimit(n: number) {
+    setLimit(n);
+    try {
+      localStorage.setItem(LIMIT_KEY, String(n));
+    } catch {}
+    if (lastKeyword && data) runSearch(lastKeyword, false, { limit: n, keep: true });
   }
 
   function clearAll() {
@@ -191,7 +204,13 @@ export default function Home() {
           )}
           {data && status !== "error" && (
             <div className={status === "loading" ? "opacity-60" : ""}>
-              <SearchResults data={data} onRefresh={() => runSearch(lastKeyword, true)} busy={status === "loading"} />
+              <SearchResults
+                data={data}
+                onRefresh={() => runSearch(lastKeyword, true)}
+                busy={status === "loading"}
+                limit={limit}
+                onLimitChange={changeLimit}
+              />
             </div>
           )}
         </div>

@@ -3,6 +3,7 @@ import { AppError, assertNotBlocked, blockFor, blockedFor, retryAfterSeconds } f
 import { getJobs, classify, type Job } from "./sources";
 import { autoCandidates, markExhausted, recordSearch } from "./credits";
 import type { ResultType, SearchProvider } from "../types/search";
+import { syncTool } from "./credit-sync";
 
 export interface RawResult {
   url: string;
@@ -177,8 +178,8 @@ async function searchOne(id: ProviderId, key: string, job: Job, keyword: string)
 }
 
 // One full search (all platform jobs) on ONE provider
-async function runProvider(id: ProviderId, key: string, keyword: string): Promise<RawResult[]> {
-  const jobs = getJobs();
+async function runProvider(id: ProviderId, key: string, keyword: string, variant: number): Promise<RawResult[]> {
+  const jobs = getJobs(variant);
   // All platform searches run in parallel; one failing search does not break the others
   const settled = await Promise.allSettled(jobs.map((j) => searchOne(id, key, j, keyword)));
 
@@ -228,7 +229,8 @@ async function runProvider(id: ProviderId, key: string, keyword: string): Promis
  */
 export async function searchWeb(
   keyword: string,
-  provider: SearchProvider = "auto"
+  provider: SearchProvider = "auto",
+  variant = 0 // 0 = normal search; 1, 2, ... = Refresh rounds that ask a little differently
 ): Promise<{ results: RawResult[]; provider: ProviderId }> {
   const auto = provider === "auto";
   // Auto mode only tries tools that still have at least 5 credits (one search) left this month
@@ -259,8 +261,9 @@ export async function searchWeb(
         assertNotBlocked(id); // a manual choice ignores the long "credits finished" block, so a topped-up key works at once
       }
 
-      const results = await runProvider(id, key, keyword);
-      recordSearch(id); // every successful search uses 5 credits of the tool that served it
+            const results = await runProvider(id, key, keyword, variant);
+     recordSearch(id); // every successful search uses 5 credits of the tool that served it
+      void syncTool(id); // then read the real numbers from the provider (at most once a minute)
       return { results, provider: id };
     } catch (e) {
       if (!auto) throw e;

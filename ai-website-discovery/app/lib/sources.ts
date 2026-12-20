@@ -20,14 +20,20 @@ const num = (name: string, dflt: number) => {
   const v = Number(raw);
   return raw !== undefined && raw.trim() !== "" && Number.isFinite(v) ? v : dflt;
 };
+// Each refresh asks a little differently so the search tools return results we have not seen yet
+const variants = () => ["", "alternatives", "top rated", "free open source", "popular recommended", `${new Date().getFullYear()} latest`];
 
-export function getJobs(): Job[] {
+export function getJobs(variant = 0): Job[] {
+  const list = variants();
+  const mod = list[variant % list.length];
+  const q = (base: string) => (mod ? `${base} ${mod}` : base);
   const jobs: Job[] = [
     {
+      query: (k) => q(`best ${k} websites tools and applications`),   // websites job
       id: "websites",
       max: num("SEARCH_MAX_RESULTS", 12),
       hostCap: 1,
-      query: (k) => `best ${k} websites tools and applications`,
+      
     },
     {
       id: "docs",
@@ -47,14 +53,14 @@ export function getJobs(): Job[] {
       id: "articles",
       max: num("ARTICLES_COUNT", 4),
       hostCap: 2,
-      query: (k) => `${k} guide explained`,
+      query:(k) => q(`${k} guide explained`), 
       include: ARTICLE_HOSTS,
     },
     {
       id: "linkedin",
       max: num("LINKEDIN_COUNT", 3),
       hostCap: 3,
-      query: (k) => `${k} article guide`,
+      query: (k) => q(`${k} article guide`),
       include: ["linkedin.com"],
     },
   ];
