@@ -12,10 +12,25 @@ export const ScoreSchema = z.object({
   semanticRelevance: score,
   sourceReliability: score,
   resourceTypeMatch: score,
+  // only set when the person gave focus keywords
+  focusMatch: score.optional(),
+  freshness: score.optional(),
+  matched: z.array(z.string()).optional(),
 });
 export type Scored = z.infer<typeof ScoreSchema>;
 
 export function finalScore(s: Scored): number {
+  // Focus keywords given: how well a result covers them and how fresh it is count too
+  if (s.focusMatch !== undefined) {
+    const t =
+      s.keywordRelevance * 0.2 +
+      s.focusMatch * 0.25 +
+      s.semanticRelevance * 0.25 +
+      (s.freshness ?? 2.5) * 0.1 +
+      s.sourceReliability * 0.12 +
+      s.resourceTypeMatch * 0.08;
+    return Math.round(t * 100) / 100;
+  }
   const total =
     s.keywordRelevance * 0.4 +
     s.semanticRelevance * 0.35 +
@@ -55,6 +70,7 @@ export function rankResults(items: Scored[], limit?: number): PublicResult[] {
     .sort(
       (a, b) =>
         b.score - a.score ||
+        (b.focusMatch ?? 0) - (a.focusMatch ?? 0) ||
         b.keywordRelevance - a.keywordRelevance ||
         b.sourceReliability - a.sourceReliability ||
         a.order - b.order ||
@@ -69,6 +85,7 @@ export function rankResults(items: Scored[], limit?: number): PublicResult[] {
     url: i.url,
     description: i.description,
     type: i.type,
+    ...(i.matched && i.matched.length ? { matched: i.matched } : {}),
     ...(showScore ? { score: i.score } : {}),
   }));
 }

@@ -11,13 +11,19 @@ export interface RawResult {
   snippet: string;
   type: ResultType;
   order: number; // interleaved position (0 = best); used only for tie-breaks
+  focus?: string; // the focus keyword whose search found it
+  date?: string; // publish date (YYYY-MM-DD) when the search tool gives one
 }
 
 interface Hit {
   url: string;
   title: string;
   snippet: string;
+  date?: string;
 }
+
+const RECENCY_DAYS: Record<string, number> = { week: 7, month: 30, year: 365 };
+const FIRECRAWL_TBS: Record<string, string> = { week: "qdr:w", month: "qdr:m", year: "qdr:y" };
 
 type ProviderId = Exclude<SearchProvider, "auto">;
 
@@ -44,6 +50,7 @@ function readKey(id: ProviderId): string | null {
 
 function build(id: ProviderId, key: string, job: Job, keyword: string): { url: string; init: RequestInit } {
   const n = Math.min(job.max + 4, 20); // spare results for duplicates
+  const rec = job.recency && job.recency !== "any" ? job.recency : null; // focus searches ask for fresh results
 
   if (id === "tavily") {
     return {
@@ -57,6 +64,7 @@ function build(id: ProviderId, key: string, job: Job, keyword: string): { url: s
           max_results: n,
           include_answer: false,
           include_images: false,
+          ...(rec ? { time_range: rec } : {}),
           ...(job.include ? { include_domains: job.include } : {}),
           ...(job.exclude ? { exclude_domains: job.exclude } : {}),
         }),
@@ -75,6 +83,7 @@ function build(id: ProviderId, key: string, job: Job, keyword: string): { url: s
           type: "auto",
           numResults: n,
           contents: { highlights: { maxCharacters: 400 } }, // short snippet used for AI ranking
+          ...(rec ? { startPublishedDate: new Date(Date.now() - RECENCY_DAYS[rec] * 86_400_000).toISOString() } : {}),
           ...(job.include ? { includeDomains: job.include } : {}),
           ...(job.exclude ? { excludeDomains: job.exclude } : {}),
         }),
@@ -92,6 +101,7 @@ function build(id: ProviderId, key: string, job: Job, keyword: string): { url: s
         query: job.query(keyword),
         limit: n,
         sources: ["web"],
+        ...(rec ? { tbs: FIRECRAWL_TBS[rec] } : {}),
         ...(job.include ? { includeDomains: job.include } : {}),
         ...(job.exclude ? { excludeDomains: job.exclude } : {}),
       }),
@@ -99,14 +109,15 @@ function build(id: ProviderId, key: string, job: Job, keyword: string): { url: s
   };
 }
 
-function parse(id: ProviderId, json: any): { url: any; title: any; snippet: any }[] {
+function parse(id: ProviderId, json: any): { url: any; title: any; snippet: any; date?: any }[] {
   if (id === "tavily")
-    return (json?.results ?? []).map((r: any) => ({ url: r?.url, title: r?.title, snippet: r?.content }));
+    return (json?.results ?? []).map((r: any) => ({ url: r?.url, title: r?.title, snippet: r?.content, date: r?.published_date }));
   if (id === "exa")
     return (json?.results ?? []).map((r: any) => ({
       url: r?.url,
       title: r?.title,
       snippet: Array.isArray(r?.highlights) ? r.highlights.join(" ") : r?.text ?? r?.summary,
+      date: r?.publishedDate,
     }));
   // firecrawl: data.web[] with url, title, description
   const web = Array.isArray(json?.data?.web) ? json.data.web : Array.isArray(json?.data) ? json.data : [];
@@ -172,16 +183,25 @@ async function searchOne(id: ProviderId, key: string, job: Job, keyword: string)
   for (const r of parse(id, json)) {
     const u = r.url ? normalizeUrl(String(r.url)) : null;
     if (!u) continue;
-    out.push({ url: u, title: clean(r.title), snippet: clean(r.snippet).slice(0, 200) });
+    const date = /^\d{4}-\d{2}-\d{2}/.exec(String(r.date ?? ""))?.[0];
+    out.push({ url: u, title: clean(r.title), snippet: clean(r.snippet).slice(0, 200), ...(date ? { date } : {}) });
   }
   return out;
 }
 
-// One full search (all platform jobs) on ONE provider
-async function runProvider(id: ProviderId, key: string, keyword: string, variant: number): Promise<RawResult[]> {
-  const jobs = getJobs(variant);
-  // All platform searches run in parallel; one failing search does not break the others
-  const settled = await Promise.allSettled(jobs.map((j) => searchOne(id, key, j, keyword)));
+// A date-limited search that finds nothing is repeated once without the date limit
+async function searchJob(id: ProviderId, key: string, job: Job, keyword: string): Promise<Hit[]> {
+  const hits = await searchOne(id, key, job, keyword);
+  if (hits.length === 0 && job.recency && job.recency !== "any")
+    return searchOne(id, key, { ...job, recency: undefined }, keyword);
+  return hits;
+}
+
+// One full search (all jobs) on ONE provider. `jobsOverride` = the focus-keyword searches written by Groq.
+async function runProvider(id: ProviderId, key: string, keyword: string, variant: number, jobsOverride?: Job[]): Promise<RawResult[]> {
+  const jobs = jobsOverride ?? getJobs(variant);
+  // All searches run in parallel; one failing search does not break the others
+  const settled = await Promise.allSettled(jobs.map((j) => searchJob(id, key, j, keyword)));
 
   if (settled.length > 0 && settled.every((r) => r.status === "rejected")) {
     const reason = (settled[0] as PromiseRejectedResult).reason;
@@ -220,6 +240,8 @@ async function runProvider(id: ProviderId, key: string, keyword: string, variant
     snippet: h.snippet,
     type: classify(h.url),
     order: i,
+    ...(jobs[h.job].focus ? { focus: jobs[h.job].focus } : {}),
+    ...(h.date ? { date: h.date } : {}),
   }));
 }
 
@@ -230,7 +252,8 @@ async function runProvider(id: ProviderId, key: string, keyword: string, variant
 export async function searchWeb(
   keyword: string,
   provider: SearchProvider = "auto",
-  variant = 0 // 0 = normal search; 1, 2, ... = Refresh rounds that ask a little differently
+  variant = 0, // 0 = normal search; 1, 2, ... = Refresh rounds that ask a little differently
+  jobs?: Job[] // focus-keyword searches; without them the normal platform searches run
 ): Promise<{ results: RawResult[]; provider: ProviderId }> {
   const auto = provider === "auto";
   // Auto mode only tries tools that still have at least 5 credits (one search) left this month
@@ -261,7 +284,7 @@ export async function searchWeb(
         assertNotBlocked(id); // a manual choice ignores the long "credits finished" block, so a topped-up key works at once
       }
 
-            const results = await runProvider(id, key, keyword, variant);
+            const results = await runProvider(id, key, keyword, variant, jobs);
      recordSearch(id); // every successful search uses 5 credits of the tool that served it
       void syncTool(id); // then read the real numbers from the provider (at most once a minute)
       return { results, provider: id };

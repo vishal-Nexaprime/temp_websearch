@@ -58,6 +58,15 @@ export default function ResultCard({ result }: { result: PublicResult }) {
           </svg>
         </a>
         <p className="mt-1 text-sm leading-relaxed text-slate-600">{result.description}</p>
+        {result.matched && result.matched.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {result.matched.map((k) => (
+              <span key={k} className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs text-indigo-700">
+                ✓ {k}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     </li>
   );

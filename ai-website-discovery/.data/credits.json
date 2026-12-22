@@ -1,19 +1,19 @@
 {
   "settings": {
-    "mode": "manual",
+    "mode": "auto",
     "selected": "tavily"
   },
   "tools": {
     "tavily": {
       "limit": 1000,
-      "used": 214,
+      "used": 229,
       "resetDay": 1,
       "cycleStart": "2026-12-01",
       "configuredByUser": true,
-      "searches": 5,
-      "lastUsedAt": "2026-12-19T11:58:11.563Z",
+      "searches": 8,
+      "lastUsedAt": "2026-12-20T11:11:30.881Z",
       "source": "api",
-      "syncedAt": "2026-12-19T11:58:12.393Z",
+      "syncedAt": "2026-12-20T11:11:31.878Z",
       "syncError": null,
       "refreshAt": null,
       "refreshKind": "assumed",
@@ -43,7 +43,7 @@
       "searches": 7,
       "lastUsedAt": "2026-12-19T10:35:16.562Z",
       "source": "api",
-      "syncedAt": "2026-12-19T10:42:59.267Z",
+      "syncedAt": "2026-12-20T11:09:47.534Z",
       "syncError": null,
       "refreshAt": "2027-01-18",
       "refreshKind": "api",

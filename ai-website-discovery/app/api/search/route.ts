@@ -13,6 +13,9 @@ const Body = z.object({
   demo: z.boolean().optional(),
   refresh: z.boolean().optional(),
   limit: z.number().int().min(3).max(50).optional(), // how many results the person wants to see
+  // focus keywords: at most 5 (one search each = the 5 credits one search costs)
+  focus: z.array(z.string().trim().min(2, "Each focus keyword needs at least 2 characters.").max(60, "A focus keyword is too long.")).max(5, "Use at most 5 focus keywords.").optional(),
+  purpose: z.string().trim().max(80).optional(), // e.g. "LinkedIn post"
 });
 
 const fail = (error: string, status: number, retryAfter?: number) =>
@@ -23,6 +26,13 @@ export async function POST(req: Request) {
   const body = Body.safeParse(await req.json().catch(() => null));
   if (!body.success) return fail(body.error.issues[0]?.message ?? "Invalid request.", 400);
   const { keyword, demo, refresh } = body.data;
+  // remove duplicates (ignoring upper/lower case) and keep the person's order
+  const focus = Array.from(new Map((body.data.focus ?? []).map((f) => [f.toLowerCase(), f])).values());
+  const purpose = body.data.purpose || undefined;
+  // the same topic with other focus keywords is a different search, so it gets its own cache entry
+  const cacheKey = focus.length
+    ? `${keyword}||${[...focus].map((f) => f.toLowerCase()).sort().join("|")}||${(purpose ?? "").toLowerCase()}`
+    : keyword;
   const limit = body.data.limit ?? 10; // <-- this line was the missing one
 
   if (demo) {
@@ -37,8 +47,8 @@ export async function POST(req: Request) {
 
   try {
     // Refresh: new results are scored and merged with the ones already held; the best-ranked are kept
-    const { payload, cached, cachedAt } = await getOrCompute(keyword, Boolean(refresh), (previous) =>
-      discoverAndRank(keyword, { limit, previous })
+    const { payload, cached, cachedAt } = await getOrCompute(cacheKey, Boolean(refresh), (previous) =>
+      discoverAndRank(keyword, { limit, previous, focus, purpose })
     );
     const results = rankResults(payload.pool, limit); // the list is cut to the requested count here, at no credit cost
     const meta: SearchMeta = {
@@ -53,6 +63,9 @@ export async function POST(req: Request) {
       added: payload.added,
       noNew: payload.noNew,
       poolSize: payload.pool.length,
+      ...(payload.plan
+        ? { planner: payload.plan.planner, queries: payload.plan.queries.map((q) => ({ q: q.q, focus: q.focus })) }
+        : {}),
     };
     console.log(`[search] "${keyword}" source=${meta.source} round=${payload.round} provider=${meta.provider ?? "-"} groqCalls=${meta.groqCalls} added=${payload.added} ms=${meta.durationMs}`);
     return NextResponse.json({ keyword, results, meta });

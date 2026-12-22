@@ -11,6 +11,8 @@ import type { SearchResponse } from "./types/search";
 type Status = "idle" | "loading" | "success" | "error";
 const HISTORY_KEY = "discoverly:history";
 const LIMIT_KEY = "discoverly:limit";
+const FOCUS_KEY = "discoverly:focus";
+const PURPOSE_KEY = "discoverly:purpose";
 
 export default function Home() {
   const [keyword, setKeyword] = useState("");
@@ -21,6 +23,8 @@ export default function Home() {
   const [demo, setDemo] = useState(false);
   const [limit, setLimit] = useState(10); // how many results to show (3-50)
   const [history, setHistory] = useState<string[]>([]);
+  const [focus, setFocus] = useState<string[]>([]); // focus keywords, e.g. "new versions"
+  const [purpose, setPurpose] = useState(""); // e.g. "LinkedIn post"
   const [cooldown, setCooldown] = useState(0);
   const [switchLabel, setSwitchLabel] = useState("Switch source");
   const [switching, setSwitching] = useState(false);
@@ -31,6 +35,9 @@ export default function Home() {
       setHistory(JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]"));
       const saved = Number(localStorage.getItem(LIMIT_KEY));
       if (Number.isFinite(saved) && saved >= 3 && saved <= 50) setLimit(saved);
+      const f = JSON.parse(localStorage.getItem(FOCUS_KEY) ?? "[]");
+      if (Array.isArray(f)) setFocus(f.filter((x) => typeof x === "string").slice(0, 5));
+      setPurpose(localStorage.getItem(PURPOSE_KEY) ?? "");
     } catch {}
   }, []);
 
@@ -69,6 +76,20 @@ export default function Home() {
     }, 1500);
   }
 
+  function changeFocus(next: string[]) {
+    setFocus(next);
+    try {
+      localStorage.setItem(FOCUS_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  function changePurpose(v: string) {
+    setPurpose(v);
+    try {
+      localStorage.setItem(PURPOSE_KEY, v);
+    } catch {}
+  }
+
   function clearHistory() {
     setHistory([]);
     try {
@@ -76,7 +97,7 @@ export default function Home() {
     } catch {}
   }
 
-  async function runSearch(raw: string, refresh = false, opts?: { limit?: number; keep?: boolean }) {
+  async function runSearch(raw: string, refresh = false, opts?: { limit?: number; keep?: boolean; focus?: string[] }) {
     const q = raw.trim();
     if (busy.current) return;
     if (q.length < 2) {
@@ -100,7 +121,7 @@ export default function Home() {
       const res = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keyword: q, demo, refresh, limit: opts?.limit ?? limit }),
+        body: JSON.stringify({ keyword: q, demo, refresh, limit: opts?.limit ?? limit, focus: opts?.focus ?? focus, purpose }),
         signal: AbortSignal.timeout(45_000),
       });
       const json = await res.json().catch(() => null);
@@ -161,7 +182,10 @@ export default function Home() {
         <SearchForm
           value={keyword}
           onChange={setKeyword}
-          onSubmit={() => runSearch(keyword)}
+          onSubmit={(f) => {
+            changeFocus(f); // includes a keyword that was typed but not yet added with Enter
+            runSearch(keyword, false, { focus: f });
+          }}
           onClear={clearAll}
           loading={status === "loading"}
           demo={demo}
@@ -169,6 +193,10 @@ export default function Home() {
           onSwitch={switchSource}
           switchLabel={switchLabel}
           switching={switching}
+          focus={focus}
+          onFocusChange={changeFocus}
+          purpose={purpose}
+          onPurposeChange={changePurpose}
         />
 
         {cooldown > 0 && !demo && (
@@ -204,6 +232,22 @@ export default function Home() {
           )}
           {data && status !== "error" && (
             <div className={status === "loading" ? "opacity-60" : ""}>
+              {data.meta?.queries && data.meta.queries.length > 0 && (
+                <details className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-600">
+                  <summary className="cursor-pointer font-medium text-slate-700">
+                    Searches written from your focus keywords
+                    {data.meta.planner === "fallback" ? " (simple mode)" : ""}
+                  </summary>
+                  <ul className="mt-2 space-y-1">
+                    {data.meta.queries.map((x) => (
+                      <li key={x.focus}>
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs text-indigo-700">{x.focus}</span>{" "}
+                        {x.q}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               <SearchResults
                 data={data}
                 onRefresh={() => runSearch(lastKeyword, true)}

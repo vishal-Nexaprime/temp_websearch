@@ -5,7 +5,32 @@ import type { RawResult } from "./search-provider";
 import type { Scored } from "./scoring";
 
 const n = z.number().min(0).max(5);
-const Row = z.object({ i: z.number().int().min(0), k: n, s: n, r: n, t: n, d: z.string().optional() });
+const Row = z.object({
+  i: z.number().int().min(0),
+  k: n,
+  s: n,
+  r: n,
+  t: n,
+  d: z.string().optional(),
+  // focus-keyword mode only
+  f: n.optional(),
+  n: n.optional(),
+  m: z.array(z.number().int()).optional(),
+});
+
+// Used when the person set focus keywords
+const FOCUS_SYSTEM = `You rank web search results for a TOPIC that someone researches through specific FOCUS KEYWORDS, optionally for a stated PURPOSE (for example writing a LinkedIn post). Input lines: id|type|found for keyword|date|title|site/path|snippet.
+Judge each result by how much usable, current material it gives on the topic through the focus keywords.
+Score each result 0-5 (halves allowed):
+k = topic relevance: is it really about the topic, not a lookalike
+f = focus fit: how directly and in how much depth it covers one or more focus keywords; a passing mention scores 1, a main subject scores 4-5
+s = information value: specific, accurate and in depth beats thin, promotional, listicle-spam or off-topic
+n = freshness: use the date, or any year or version in the title, path or snippet; recent scores high for keywords like new, latest, versions and trends; outdated scores 0-1; unknown = 2.5; for evergreen keywords (definitions, basics, ideas) do not score a good page below 2.5
+r = source reliability: official sites, release notes, maintainers, established publications and experts are high; unknown or content-farm sources are 2 or lower
+t = type fit for the purpose: sources a writer can cite or learn from (official docs, release notes, repositories, quality articles) score high
+m = list of the focus keyword numbers (as given) that the result genuinely covers; [] if none
+d = factual description from the snippet, max 110 characters
+Reply with JSON only: {"r":[{"i":0,"k":0,"f":0,"s":0,"n":0,"r":0,"t":0,"m":[],"d":""}]} with one entry per id. Do not repeat titles or URLs.`;
 
 const SYSTEM = `You rank web search results for a keyword the way a search engine would, by usefulness to the searcher. Input lines: id|type|title|site/path|snippet.
 First infer what a person searching this keyword wants: to learn the topic, to find tools or products, or both. Judge every result against that same intent, whatever its source.
@@ -26,19 +51,35 @@ const short = (u: string) => {
   }
 };
 
-export async function evaluateBatch(keyword: string, items: RawResult[]) {
+export interface FocusContext {
+  focus: string[];
+  purpose?: string;
+}
+
+export async function evaluateBatch(keyword: string, items: RawResult[], ctx?: FocusContext) {
+  const focus = ctx?.focus ?? [];
+  const useFocus = focus.length > 0;
   const lines = items
-    .map((x, i) => `${i}|${x.type}|${x.title.slice(0, 70)}|${short(x.url)}|${x.snippet.slice(0, 150)}`)
+    .map((x, i) =>
+      useFocus
+        ? `${i}|${x.type}|${x.focus ?? "-"}|${x.date ?? "?"}|${x.title.slice(0, 70)}|${short(x.url)}|${x.snippet.slice(0, 150)}`
+        : `${i}|${x.type}|${x.title.slice(0, 70)}|${short(x.url)}|${x.snippet.slice(0, 150)}`
+    )
     .join("\n");
+  const userText = useFocus
+    ? `Topic: ${keyword}\n${ctx?.purpose ? `Purpose: ${ctx.purpose}\n` : ""}Focus keywords:\n${focus
+        .map((k, i) => `${i + 1}. ${k}`)
+        .join("\n")}\n\nResults:\n${lines}`
+    : `Keyword: ${keyword}\n${lines}`;
 
   const params: any = {
     model: MODEL,
     temperature: 0.1,
-    max_completion_tokens: 2500,
+    max_completion_tokens: useFocus ? 3500 : 2500,
     response_format: { type: "json_object" },
     messages: [
-      { role: "system", content: SYSTEM },
-      { role: "user", content: `Keyword: ${keyword}\n${lines}` },
+      { role: "system", content: useFocus ? FOCUS_SYSTEM : SYSTEM },
+      { role: "user", content: userText },
     ],
   };
   if (MODEL.includes("gpt-oss")) params.reasoning_effort = "low";
@@ -85,6 +126,13 @@ export async function evaluateBatch(keyword: string, items: RawResult[]) {
       semanticRelevance: p.data.s,
       sourceReliability: p.data.r,
       resourceTypeMatch: p.data.t,
+      ...(useFocus
+        ? {
+            focusMatch: p.data.f ?? 0,
+            freshness: p.data.n ?? 2.5,
+            matched: Array.from(new Set((p.data.m ?? []).map((x) => focus[x - 1]).filter(Boolean))),
+          }
+        : {}),
     });
   }
   if (scored.length === 0) throw new AppError("INVALID_AI_RESPONSE", 502, "The AI returned an unreadable response. Please retry.");

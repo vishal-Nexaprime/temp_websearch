@@ -1,4 +1,4 @@
-import type { ResultType } from "../types/search";
+import type { FocusPlan, Recency, ResultType } from "../types/search";
 
 export interface Job {
   id: string;
@@ -7,6 +7,8 @@ export interface Job {
   query: (keyword: string) => string;
   include?: string[];
   exclude?: string[];
+  recency?: Recency; // only results published in this period (focus-keyword searches)
+  focus?: string; // the focus keyword this search serves
 }
 
 const ARTICLE_HOSTS = [
@@ -65,6 +67,23 @@ export function getJobs(variant = 0): Job[] {
     },
   ];
   return jobs.filter((j) => j.max > 0);
+}
+
+// Each Refresh asks a little differently, in a way that suits "latest news" style searches
+const focusVariants = () => ["", "in depth analysis", "announcement release notes", "tutorial guide examples", "community discussion", `${new Date().getFullYear()} latest`];
+
+/** One search per focus keyword, using the query Groq wrote for it. Never more than 5 (= the 5 credits one search costs). */
+export function getFocusJobs(plan: FocusPlan, variant = 0): Job[] {
+  const list = focusVariants();
+  const mod = list[variant % list.length];
+  return plan.queries.slice(0, 5).map((pq, i) => ({
+    id: `focus-${i}`,
+    max: num("FOCUS_PER_KEYWORD", 6),
+    hostCap: 2,
+    query: () => (mod ? `${pq.q} ${mod}` : pq.q),
+    recency: pq.recency,
+    focus: pq.focus,
+  }));
 }
 
 const HOSTS: [string[], ResultType][] = [

@@ -13,12 +13,31 @@ export type ResultType =
 
 
 export type SearchProvider = "auto" | "tavily" | "exa" | "firecrawl";
+// How recent the results for one focus keyword should be
+export type Recency = "week" | "month" | "year" | "any";
+
+// One search query that Groq wrote for one focus keyword
+export interface PlanQuery {
+  q: string; // the query sent to the search tool
+  focus: string; // the focus keyword it serves
+  recency: Recency;
+}
+
+export interface FocusPlan {
+  topic: string;
+  focus: string[];
+  purpose?: string;
+  queries: PlanQuery[];
+  planner: "groq" | "fallback"; // fallback = Groq could not plan, simple queries were built instead
+}
+
 export interface PublicResult {
   rank: number; // single overall rank
   url: string;
   description: string;
   type: string;
   score?: number; // only present when SHOW_SCORES=true
+  matched?: string[]; // focus keywords this result really covers (only when focus keywords were set)
 }
 
 export interface SearchMeta {
@@ -33,6 +52,8 @@ export interface SearchMeta {
   added?: number; // results of the latest refresh that entered the list
   noNew?: boolean; // the latest refresh found nothing new
   poolSize?: number; // results held for this keyword (the list shows the best of them
+  planner?: "groq" | "fallback"; // only when focus keywords were set
+  queries?: { q: string; focus: string }[]; // the searches Groq wrote from the focus keywords
 }
 
 export interface SearchResponse {

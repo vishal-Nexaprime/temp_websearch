@@ -1,9 +1,15 @@
 "use client";
 
+import { useState } from "react";
+
+export const MAX_FOCUS = 5;
+const SUGGESTIONS = ["new technology", "new versions", "new trends", "new libraries", "best practices"];
+const PURPOSES = ["", "LinkedIn post", "Blog article", "Newsletter", "Learning"];
+
 interface Props {
   value: string;
   onChange: (v: string) => void;
-  onSubmit: () => void;
+  onSubmit: (focus: string[]) => void; // receives the focus keywords, including one still being typed
   onClear: () => void;
   loading: boolean;
   demo: boolean;
@@ -11,14 +17,40 @@ interface Props {
   onSwitch: () => void; // go to the next search source (cyclic)
   switchLabel: string; // "Switch source" / "Switched" ...
   switching: boolean;
+  focus: string[];
+  onFocusChange: (v: string[]) => void;
+  purpose: string;
+  onPurposeChange: (v: string) => void;
 }
 
-export default function SearchForm({ value, onChange, onSubmit, onClear, loading, demo, onDemoChange, onSwitch, switchLabel, switching }: Props) {
+export default function SearchForm({ value, onChange, onSubmit, onClear, loading, demo, onDemoChange, onSwitch, switchLabel, switching, focus, onFocusChange, purpose, onPurposeChange }: Props) {
+  const [draft, setDraft] = useState("");
+
+  // adds keywords (comma separated allowed); duplicates and anything past the maximum are ignored
+  function withAdded(list: string[], raw: string): string[] {
+    const next = [...list];
+    for (const part of raw.split(",")) {
+      const k = part.trim().replace(/\s+/g, " ").slice(0, 60);
+      if (k.length < 2 || next.length >= MAX_FOCUS) continue;
+      if (next.some((x) => x.toLowerCase() === k.toLowerCase())) continue;
+      next.push(k);
+    }
+    return next;
+  }
+  function commitDraft(): string[] {
+    const next = withAdded(focus, draft);
+    if (draft.trim()) {
+      onFocusChange(next);
+      setDraft("");
+    }
+    return next;
+  }
+
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault(); // Enter key submits through here
-        if (!loading) onSubmit();
+        if (!loading) onSubmit(commitDraft());
       }}
       className="w-full"
     >
@@ -55,6 +87,80 @@ export default function SearchForm({ value, onChange, onSubmit, onClear, loading
             {loading ? "Searching..." : "Search"}
           </button>
         </div>
+      </div>
+
+      <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <span className="text-sm font-medium text-slate-700">
+            Focus keywords <span className="font-normal text-slate-400">(optional, up to {MAX_FOCUS})</span>
+          </span>
+          <select
+            value={purpose}
+            onChange={(e) => onPurposeChange(e.target.value)}
+            disabled={loading}
+            aria-label="What the results are for"
+            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm text-slate-700"
+          >
+            {PURPOSES.map((p) => (
+              <option key={p} value={p}>
+                {p ? `For: ${p}` : "Purpose: none"}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {focus.map((k) => (
+            <span key={k} className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-3 py-1 text-sm text-indigo-700">
+              {k}
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => onFocusChange(focus.filter((x) => x !== k))}
+                aria-label={`Remove ${k}`}
+                className="text-indigo-400 hover:text-indigo-700"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {focus.length < MAX_FOCUS && (
+            <input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === ",") {
+                  e.preventDefault(); // adds the keyword; does not start the search
+                  commitDraft();
+                } else if (e.key === "Backspace" && !draft && focus.length) {
+                  onFocusChange(focus.slice(0, -1));
+                }
+              }}
+              onBlur={() => commitDraft()}
+              disabled={loading}
+              maxLength={60}
+              placeholder={focus.length ? "Add another..." : "e.g. new versions, new trends (press Enter)"}
+              className="min-w-[12rem] flex-1 bg-transparent text-sm text-slate-900 placeholder-slate-400 outline-none"
+              aria-label="Add a focus keyword"
+            />
+          )}
+        </div>
+
+        {focus.length < MAX_FOCUS && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {SUGGESTIONS.filter((s) => !focus.some((f) => f.toLowerCase() === s)).map((s) => (
+              <button
+                key={s}
+                type="button"
+                disabled={loading}
+                onClick={() => onFocusChange(withAdded(focus, s))}
+                className="rounded-full border border-dashed border-slate-300 px-3 py-0.5 text-xs text-slate-500 hover:border-indigo-300 hover:text-indigo-700 disabled:opacity-50"
+              >
+                + {s}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <label className="mt-3 flex w-fit cursor-pointer items-center gap-2 text-sm text-slate-600">
