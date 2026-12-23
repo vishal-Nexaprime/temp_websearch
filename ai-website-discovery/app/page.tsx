@@ -6,6 +6,8 @@ import SearchForm from "./components/SearchForm";
 import SearchResults from "./components/SearchResults";
 import LoadingState from "./components/LoadingState";
 import ErrorState from "./components/ErrorState";
+import ScheduleStatus from "./components/ScheduleStatus";
+import { useSchedule, getSchedule } from "./lib/useSchedule";
 import type { SearchResponse } from "./types/search";
 
 type Status = "idle" | "loading" | "success" | "error";
@@ -29,6 +31,14 @@ export default function Home() {
   const [switchLabel, setSwitchLabel] = useState("Switch source");
   const [switching, setSwitching] = useState(false);
   const busy = useRef(false); // blocks duplicate submissions while a request runs
+
+  // scheduled (interval) search
+  const { job, send } = useSchedule();
+  const running = !!job && !job.finished;
+  const scheduled: SearchResponse | null = job?.finished
+    ? { keyword: job.topic, results: job.results.slice(0, limit) }
+    : null;
+  const shown = scheduled ?? data;
 
   useEffect(() => {
     try {
@@ -77,6 +87,7 @@ export default function Home() {
   }
 
   function changeFocus(next: string[]) {
+    if (running) send({ action: "keywords", keywords: next }); // used in the next search
     setFocus(next);
     try {
       localStorage.setItem(FOCUS_KEY, JSON.stringify(next));
@@ -110,6 +121,26 @@ export default function Home() {
       setStatus("error");
       return;
     }
+
+    // interval is on: start a scheduled search instead of an instant one
+    const s = getSchedule();
+    if (s && !demo) {
+      if (running) {
+        setError("A scheduled search is already running. Cancel it first.");
+        setStatus("error");
+        return;
+      }
+      setData(null);
+      setLastKeyword("");
+      setStatus("idle");
+      const msg = await send({ action: "start", topic: q, keywords: opts?.focus ?? focus, purpose, ...s });
+      if (msg) {
+        setError(msg);
+        setStatus("error");
+      }
+      return;
+    }
+    if (job?.finished) send({ action: "cancel" });
 
     busy.current = true;
     setLastKeyword(q);
@@ -159,6 +190,7 @@ export default function Home() {
   }
 
   function clearAll() {
+    if (job?.finished) send({ action: "cancel" });
     setKeyword("");
     setLastKeyword("");
     setData(null);
@@ -224,22 +256,24 @@ export default function Home() {
             </button>
           </div>
         )}
+                {running && <ScheduleStatus job={job} onCancel={() => send({ action: "cancel" })} />}
+
 
         <div className="mt-10">
           {status === "loading" && !data && <LoadingState />}
           {status === "error" && (
             <ErrorState message={error} onRetry={lastKeyword ? () => runSearch(lastKeyword) : undefined} />
           )}
-          {data && status !== "error" && (
+          {shown && status !== "error" && (
             <div className={status === "loading" ? "opacity-60" : ""}>
-              {data.meta?.queries && data.meta.queries.length > 0 && (
+              {shown.meta?.queries && shown.meta.queries.length > 0 && (
                 <details className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-600">
                   <summary className="cursor-pointer font-medium text-slate-700">
                     Searches written from your focus keywords
-                    {data.meta.planner === "fallback" ? " (simple mode)" : ""}
+                    {shown.meta.planner === "fallback" ? " (simple mode)" : ""}
                   </summary>
                   <ul className="mt-2 space-y-1">
-                    {data.meta.queries.map((x) => (
+                    {shown.meta.queries.map((x) => (
                       <li key={x.focus}>
                         <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs text-indigo-700">{x.focus}</span>{" "}
                         {x.q}
@@ -249,8 +283,8 @@ export default function Home() {
                 </details>
               )}
               <SearchResults
-                data={data}
-                onRefresh={() => runSearch(lastKeyword, true)}
+                data={shown}
+                onRefresh={() => (scheduled ? send() : runSearch(lastKeyword, true))}
                 busy={status === "loading"}
                 limit={limit}
                 onLimitChange={changeLimit}

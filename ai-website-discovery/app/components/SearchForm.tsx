@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 
 export const MAX_FOCUS = 5;
-const SUGGESTIONS = ["new technology", "new versions", "new trends", "new libraries", "best practices"];
+const SUGGESTIONS = [""];
 const PURPOSES = ["", "LinkedIn post", "Blog article", "Newsletter", "Learning"];
 
 interface Props {
@@ -71,6 +72,12 @@ export default function SearchForm({ value, onChange, onSubmit, onClear, loading
           />
         </div>
         <div className="flex gap-2 px-1 pb-1 sm:pb-0">
+          <Link
+            href="/schedule"
+            className="flex h-11 items-center rounded-xl px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
+          >
+            Set interval
+          </Link>
           <button
             type="button"
             onClick={onClear}
