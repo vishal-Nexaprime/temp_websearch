@@ -35,10 +35,11 @@ export default function Home() {
   // scheduled (interval) search
   const { job, send } = useSchedule();
   const running = !!job && !job.finished;
+  const mailPending = job?.mail?.status === "pending";
   const scheduled: SearchResponse | null = job?.finished
     ? { keyword: job.topic, results: job.results.slice(0, limit) }
     : null;
-  const shown = scheduled ?? data;
+  const shown = data ?? (status === "idle" ? scheduled : null);
 
   useEffect(() => {
     try {
@@ -125,8 +126,8 @@ export default function Home() {
     // interval is on: start a scheduled search instead of an instant one
     const s = getSchedule();
     if (s && !demo) {
-      if (running) {
-        setError("A scheduled search is already running. Cancel it first.");
+      if (running || mailPending) {
+        setError(running ? "A scheduled search is already running. Cancel it first." : "The last email is still being sent. Try again shortly.");
         setStatus("error");
         return;
       }
@@ -140,7 +141,7 @@ export default function Home() {
       }
       return;
     }
-    if (job?.finished) send({ action: "cancel" });
+    if (job?.finished && !mailPending) send({ action: "cancel" });
 
     busy.current = true;
     setLastKeyword(q);
@@ -190,7 +191,7 @@ export default function Home() {
   }
 
   function clearAll() {
-    if (job?.finished) send({ action: "cancel" });
+    if (job?.finished && !mailPending) send({ action: "cancel" });
     setKeyword("");
     setLastKeyword("");
     setData(null);
@@ -256,8 +257,15 @@ export default function Home() {
             </button>
           </div>
         )}
-                {running && <ScheduleStatus job={job} onCancel={() => send({ action: "cancel" })} />}
 
+        {running && <ScheduleStatus job={job} onCancel={() => send({ action: "cancel" })} />}
+
+        {job?.finished && job.mail && (
+          <p className="mt-3 text-sm text-slate-600">
+            Email: {job.mail.status}
+            {job.mail.error && ` (${job.mail.error})`}
+          </p>
+        )}
 
         <div className="mt-10">
           {status === "loading" && !data && <LoadingState />}
@@ -284,7 +292,7 @@ export default function Home() {
               )}
               <SearchResults
                 data={shown}
-                onRefresh={() => (scheduled ? send() : runSearch(lastKeyword, true))}
+                onRefresh={() => (data ? runSearch(lastKeyword, true) : send())}
                 busy={status === "loading"}
                 limit={limit}
                 onLimitChange={changeLimit}

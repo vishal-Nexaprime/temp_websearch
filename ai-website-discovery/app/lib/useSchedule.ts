@@ -6,6 +6,7 @@ interface Job {
   topic: string; done: number; total: number; nextAt: number;
   finished: boolean; errors: string[]; results: PublicResult[];
   keywords: string[]; startAt: number; intervalMs: number;
+  mail?:{status:string;error?:string};
 }
 
 export function getSchedule() {
@@ -19,7 +20,7 @@ export function getSchedule() {
       if (at.getTime() < Date.now() - 60_000) at.setDate(at.getDate() + 1);
     }
     const unit = s.unit === "weeks" ? 168 : s.unit === "days" ? 24 : 1;
-    return { startAt: at.getTime(), intervalHours: Number(s.value ?? s.hours) * unit, total: Number(s.count) };
+    return { email: s.email?.trim() || undefined,startAt: at.getTime(), intervalHours: Number(s.value ?? s.hours) * unit, total: Number(s.count) };
 
 } catch { return null; }
 }

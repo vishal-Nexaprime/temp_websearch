@@ -1,6 +1,6 @@
 {
   "settings": {
-    "mode": "auto",
+    "mode": "manual",
     "selected": "exa"
   },
   "tools": {
@@ -13,20 +13,20 @@
       "searches": 26,
       "lastUsedAt": "2026-12-23T05:36:42.621Z",
       "source": "api",
-      "syncedAt": "2026-12-23T05:36:43.191Z",
-      "syncError": null,
+      "syncedAt": "2026-12-23T06:00:11.860Z",
+      "syncError": "Could not read credits: The operation was aborted due to timeout",
       "refreshAt": null,
       "refreshKind": "assumed",
       "balanceUsd": null
     },
     "exa": {
       "limit": 2500,
-      "used": 145,
+      "used": 170,
       "resetDay": 16,
       "cycleStart": "2026-12-16",
       "configuredByUser": true,
-      "searches": 8,
-      "lastUsedAt": "2026-12-22T10:55:21.376Z",
+      "searches": 13,
+      "lastUsedAt": "2026-12-24T06:19:35.229Z",
       "source": "local",
       "syncedAt": null,
       "syncError": null,
@@ -43,8 +43,8 @@
       "searches": 7,
       "lastUsedAt": "2026-12-19T10:35:16.562Z",
       "source": "api",
-      "syncedAt": "2026-12-22T12:02:51.331Z",
-      "syncError": null,
+      "syncedAt": "2026-12-23T06:00:13.319Z",
+      "syncError": "Could not read credits: The operation was aborted due to timeout",
       "refreshAt": "2027-01-18",
       "refreshKind": "api",
       "balanceUsd": null

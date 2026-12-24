@@ -9,6 +9,7 @@ const Body = z.discriminatedUnion("action", [
     topic: z.string().trim().min(2).max(100),
     keywords: Keywords,
     purpose: z.string().max(80).optional(),
+    email: z.email().optional(),
     startAt: z.number(),
     intervalHours: z.number().min(0.1).max(672),
     total: z.number().int().min(1).max(24),
@@ -25,7 +26,7 @@ export async function GET() {
 export async function POST(req: Request) {
   const body = Body.safeParse(await req.json().catch(() => null));
   if (!body.success) {
-    return NextResponse.json({ error: "Check the topic, keywords and schedule settings." }, { status: 400 });
+    return NextResponse.json({ error: "Check the topic, keywords, email and schedule settings." }, { status: 400 });
   }
   const b = body.data;
 
@@ -43,6 +44,7 @@ export async function POST(req: Request) {
       topic: b.topic,
       keywords: b.keywords,
       purpose: b.purpose,
+      email: b.email,
       startAt: b.startAt,
       intervalMs,
       total: b.total,

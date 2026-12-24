@@ -6,7 +6,7 @@ import Navbar from "../components/Navbar";
 
 const UNITS = { hours: 1, days: 24, weeks: 168 } as const;
 type Unit = keyof typeof UNITS;
-const DEFAULTS = { time: "08:00", value: "24", unit: "hours" as Unit, count: "4", on: false };
+const DEFAULTS = { time: "08:00", value: "24", unit: "hours" as Unit, count: "4", email: "", on: false };
 const KEY = "discoverly:schedule";
 
 export default function SchedulePage() {
@@ -18,13 +18,14 @@ export default function SchedulePage() {
     setNow(Date.now());
     try {
       const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
-      if (saved) setS({ ...DEFAULTS, ...saved, value: saved.value ?? saved.hours ?? "24" });
+      if (saved) setS({ ...DEFAULTS, ...saved, value: saved.value ?? saved.hours ?? "24", email: saved.email ?? "" });
     } catch {}
   }, []);
 
   const hours = Number(s.value) * UNITS[s.unit];
   const count = Number(s.count);
-  const valid = hours >= 0.1 && hours <= 672 && Number.isInteger(count) && count >= 1 && count <= 24;
+  const emailOk = !s.email.trim() || /^\S+@\S+\.\S+$/.test(s.email.trim());
+  const valid = emailOk && hours >= 0.1 && hours <= 672 && Number.isInteger(count) && count >= 1 && count <= 24;
 
   let end = "";
   if (now && valid) {
@@ -37,7 +38,7 @@ export default function SchedulePage() {
     end = new Date(at.getTime() + hours * 3_600_000).toLocaleString();
   }
 
-  function store(next: typeof s, text: string) {
+  function store(next: typeof DEFAULTS, text: string) {
     setS(next);
     localStorage.setItem(KEY, JSON.stringify(next));
     setMsg(text);
@@ -60,7 +61,7 @@ export default function SchedulePage() {
               className="flex items-center gap-2 text-sm font-medium text-slate-600"
             >
               {s.on ? "On" : "Off"}
-              <span className={`flex h-6 w-11 rounded-full p-0.5 transition ${s.on ? "justify-end bg-indigo-600" : "justify-start bg-slate-300"}`}>
+              <span className={`flex h-6 w-11 rounded-full p-0.5 ${s.on ? "justify-end bg-indigo-600" : "justify-start bg-slate-300"}`}>
                 <span className="h-5 w-5 rounded-full bg-white shadow" />
               </span>
             </button>
@@ -94,6 +95,11 @@ export default function SchedulePage() {
             <input type="number" min="1" max="24" value={s.count} onChange={(e) => setS({ ...s, count: e.target.value })} className={input} />
           </label>
 
+          <label className="block text-sm font-medium text-slate-700">
+            Email for results (optional)
+            <input type="email" value={s.email} placeholder="you@example.com" onChange={(e) => setS({ ...s, email: e.target.value })} className={input} />
+          </label>
+
           <div className="rounded-xl bg-indigo-50 p-3 text-sm text-indigo-900">
             {valid ? (
               <>
@@ -101,13 +107,13 @@ export default function SchedulePage() {
                 {end && <p>Ends about <b>{end}</b></p>}
               </>
             ) : (
-              <p>Use an interval up to 4 weeks and 1 to 24 searches.</p>
+              <p>Check the email, interval (up to 4 weeks) and searches (1 to 24).</p>
             )}
           </div>
 
           <button
             disabled={!valid}
-            onClick={() => store({ ...s, on: true }, "Saved. Interval is on.")}
+            onClick={() => store({ ...s, email: s.email.trim(), on: true }, "Saved. Interval is on.")}
             className="w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             Save and turn on
