@@ -1,36 +1,28 @@
-import fs from "node:fs";
-import path from "node:path";
 import { discoverAndRank, type SearchPayload } from "./search";
 import { finalScore, matchKeywords, cardScore, type Scored } from "./scoring";
 import { sendResultsMail } from "./mailer";
+import { jobs } from "./db";
 
 export interface Job {
+  _id: string; // browser id: one job per user
   id: string; topic: string; keywords: string[]; purpose?: string; email?: string;
   startAt: number; intervalMs: number; total: number; done: number;
   nextAt: number; fails: number; errors: string[];
+  status: "running" | "mailing" | "done";
+  lockUntil: number;
   found: (Scored & { run: number })[];
   payload?: SearchPayload;
   planKey?: string;
   final?: ReturnType<typeof rankAll>;
-  mail?: { status: "pending" | "sent" | "failed"; tries: number; nextAt: number; error?: string };
-}
-
-const FILE = path.join(process.cwd(), ".data", "schedule.json");
-
-export function readJob(): Job | null {
-  try { return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { return null; }
-}
-
-export function writeJob(job: Job | null) {
-  fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(job));
+  mail?: { status: "pending" | "sent" | "failed"; tries: number; error?: string };
+  expireAt?: Date;
 }
 
 const urlKey = (u: string) =>
   u.replace(/#.*$/, "").replace(/[?&]utm_[^&]+/g, "")
     .replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
 
-function rankAll(job: Job) {
+function rankAll(job: Pick<Job, "found" | "keywords">) {
   const groups = new Map<string, Job["found"]>();
   for (const item of job.found) {
     const key = urlKey(item.url);
@@ -56,80 +48,93 @@ function rankAll(job: Job) {
 
 export function publicJob(job: Job | null) {
   if (!job) return null;
-  const { found, payload, planKey, email, final, ...rest } = job;
-  const finished = job.done >= job.total;
-  return { ...rest, finished, results: finished ? final ?? rankAll(job) : [] };
+  const { _id, found, payload, planKey, email, final, lockUntil, expireAt, ...rest } = job;
+  return { ...rest, finished: job.done >= job.total, results: final ?? [] };
 }
 
-const g = globalThis as unknown as { __timer?: ReturnType<typeof setInterval>; __running?: boolean };
+const DAY = 86_400_000;
 
-async function notify(job: Job) {
-  const mail = job.mail;
-  if (!job.email || !job.final || mail?.status !== "pending" || Date.now() < mail.nextAt) return;
-  g.__running = true;
+async function mailJob(job: Job) {
+  const tries = (job.mail?.tries ?? 0) + 1;
   let error = "";
   try {
-    await sendResultsMail(job.email, job.topic, job.final);
+    await sendResultsMail(job.email!, job.topic, job.final!);
   } catch (e) {
     error = e instanceof Error ? e.message : "Email failed";
-  } finally {
-    g.__running = false;
   }
-  const now = readJob();
-  if (!now || now.id !== job.id) return;
-  const tries = mail.tries + 1;
-  now.mail = error
-    ? { status: tries < 3 ? "pending" : "failed", tries, nextAt: Date.now() + 5 * 60_000, error }
-    : { status: "sent", tries, nextAt: 0 };
-  writeJob(now);
+  const retry = !!error && tries < 3;
+  await (await jobs()).updateOne({ _id: job._id, id: job.id }, {
+    $set: {
+      mail: { status: retry ? "pending" : error ? "failed" : "sent", tries, error },
+      status: retry ? "mailing" : "done",
+      nextAt: Date.now() + 5 * 60_000,
+      lockUntil: 0,
+      ...(retry ? {} : { expireAt: new Date(Date.now() + DAY) }),
+    },
+  });
 }
 
-async function tick() {
-  const job = readJob();
-  if (g.__running || !job) return;
-  if (job.done >= job.total) return notify(job);
-  if (Date.now() < job.nextAt) return;
-
-  g.__running = true;
+async function searchJob(job: Job) {
+  const col = await jobs();
+  const match = { _id: job._id, id: job.id }; // no match if cancelled or replaced
   const planKey = job.keywords.join("|").toLowerCase();
-  let payload: SearchPayload | undefined;
-  let error = "";
   try {
     const previous = job.payload && {
-      ...job.payload,
-      pool: [],
-      plan: job.planKey === planKey ? job.payload.plan : undefined,
+      ...job.payload, pool: [], plan: job.planKey === planKey ? job.payload.plan : undefined,
     };
-    payload = await discoverAndRank(job.topic, { limit: 50, previous, focus: job.keywords, purpose: job.purpose });
+    const payload = await discoverAndRank(job.topic, { limit: 50, previous, focus: job.keywords, purpose: job.purpose });
+    job.found.push(...payload.pool.map((p) => ({ ...p, run: job.done })));
+    job.payload = { ...payload, pool: [] };
+    job.planKey = planKey;
   } catch (e) {
-    error = e instanceof Error ? e.message : "Search failed";
-  } finally {
-    g.__running = false;
-  }
-
-  const now = readJob();
-  if (!now || now.id !== job.id) return;
-  if (payload) {
-    now.found.push(...payload.pool.map((p) => ({ ...p, run: now.done })));
-    now.payload = { ...payload, pool: [] };
-    now.planKey = planKey;
-  } else {
-    now.errors.push(`Search ${now.done + 1}: ${error}`);
-    if (++now.fails < 3) {
-      now.nextAt = Date.now() + 5 * 60_000;
-      return writeJob(now);
+    job.errors.push(`Search ${job.done + 1}: ${e instanceof Error ? e.message : "failed"}`);
+    if (++job.fails < 3) {
+      await col.updateOne(match, {
+        $set: { fails: job.fails, errors: job.errors, nextAt: Date.now() + 5 * 60_000, lockUntil: 0 },
+      });
+      return;
     }
   }
-  now.fails = 0;
-  now.done += 1;
-  now.nextAt = Math.max(now.startAt + ((now.done + 1) * now.intervalMs) / now.total, Date.now() + 60_000);
-  if (now.done >= now.total) {
-    now.final = rankAll(now);
-    if (now.email && now.final.length) now.mail = { status: "pending", tries: 0, nextAt: 0 };
+
+  const done = job.done + 1;
+  const base = { done, fails: 0, errors: job.errors, lockUntil: 0 };
+
+  if (done < job.total) {
+    const nextAt = Math.max(job.startAt + ((done + 1) * job.intervalMs) / job.total, Date.now() + 60_000);
+    // keywords are not written here, so ones added during the search are kept
+    await col.updateOne(match, {
+      $set: { ...base, nextAt, found: job.found, payload: job.payload, planKey: job.planKey },
+    });
+    return;
   }
-  writeJob(now);
+
+  const latest = await col.findOne(match);
+  if (!latest) return;
+  const final = rankAll({ found: job.found, keywords: latest.keywords });
+  const needsMail = !!job.email && final.length > 0;
+  await col.updateOne(match, {
+    $set: {
+      ...base, final, nextAt: Date.now(),
+      status: needsMail ? "mailing" : "done",
+      ...(needsMail ? { mail: { status: "pending", tries: 0 } } : { expireAt: new Date(Date.now() + DAY) }),
+    },
+    $unset: { found: "", payload: "", planKey: "" }, // delete raw data
+  });
 }
 
-export function startScheduler() {
-  g.__timer ??= setInterval(() => void tick().catch(console.error), 30_000);
+async function claim() {
+  const now = Date.now();
+  return (await jobs()).findOneAndUpdate(
+    { status: { $in: ["running", "mailing"] }, nextAt: { $lte: now }, lockUntil: { $lt: now } },
+    { $set: { lockUntil: now + 6 * 60_000 } }, // no two runs take the same job
+    { sort: { nextAt: 1 }, returnDocument: "after" }
+  );
+}
+
+export async function runDue() {
+  const workers = Array.from({ length: 3 }, async () => {
+    const job = await claim();
+    if (job) await (job.status === "mailing" ? mailJob(job) : searchJob(job));
+  });
+  await Promise.allSettled(workers); // up to 3 users in parallel
 }

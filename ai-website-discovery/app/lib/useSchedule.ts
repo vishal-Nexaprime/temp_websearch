@@ -25,12 +25,22 @@ export function getSchedule() {
 } catch { return null; }
 }
 
+function getUserId() {
+  let id = localStorage.getItem("discoverly:user");
+  if (!id) localStorage.setItem("discoverly:user", (id = crypto.randomUUID()));
+  return id;
+}
+
 export function useSchedule() {
   const [job, setJob] = useState<Job | null>(null);
 
   async function send(body?: object): Promise<string> {
     try {
-      const res = await fetch("/api/schedule", body ? { method: "POST", body: JSON.stringify(body) } : undefined);
+      const res = await fetch("/api/schedule", {
+        method: body ? "POST" : "GET",
+        headers: { "x-user-id": getUserId() },
+        body: body && JSON.stringify(body),
+      });
       const json = await res.json();
       if (!res.ok) return json.error;
       setJob(json.job);
@@ -40,7 +50,7 @@ export function useSchedule() {
 
   useEffect(() => {
     send();
-    const t = setInterval(() => send(), 15_000);
+    const t = setInterval(() => { if (!document.hidden) send(); }, 15_000);
     return () => clearInterval(t);
   }, []);
 

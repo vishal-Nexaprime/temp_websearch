@@ -1,6 +1,7 @@
-import { NextResponse, connection } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { publicJob, readJob, writeJob } from "../../lib/scheduler";
+import { publicJob } from "../../lib/scheduler";
+import { jobs } from "../../lib/db";
 
 const Keywords = z.array(z.string().trim().min(2).max(60)).max(15);
 const Body = z.discriminatedUnion("action", [
@@ -18,43 +19,38 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("cancel") }),
 ]);
 
-export async function GET() {
-  await connection(); // always read the latest state, never prerender
-  return NextResponse.json({ job: publicJob(readJob()) });
+const userId = (req: Request) => z.uuid().safeParse(req.headers.get("x-user-id")).data;
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+export async function GET(req: Request) {
+  const _id = userId(req);
+  if (!_id) return fail("Missing user id.");
+  return NextResponse.json({ job: publicJob(await (await jobs()).findOne({ _id })) });
 }
 
 export async function POST(req: Request) {
+  const _id = userId(req);
   const body = Body.safeParse(await req.json().catch(() => null));
-  if (!body.success) {
-    return NextResponse.json({ error: "Check the topic, keywords, email and schedule settings." }, { status: 400 });
-  }
+  if (!_id || !body.success) return fail("Check the topic, keywords, email and schedule settings.");
   const b = body.data;
+  const col = await jobs();
 
-  if (b.action === "cancel") writeJob(null);
-
-  if (b.action === "keywords") {
-    const job = readJob();
-    if (job) writeJob({ ...job, keywords: b.keywords });
-  }
-
+  if (b.action === "cancel") await col.deleteOne({ _id });
+  if (b.action === "keywords") await col.updateOne({ _id }, { $set: { keywords: b.keywords } });
   if (b.action === "start") {
+    if ((await col.countDocuments({ status: "running", _id: { $ne: _id } })) >= 20) {
+      return fail("Server is busy. Try again later.", 429);
+    }
     const intervalMs = b.intervalHours * 3_600_000;
-    writeJob({
-      id: crypto.randomUUID(),
-      topic: b.topic,
-      keywords: b.keywords,
-      purpose: b.purpose,
-      email: b.email,
-      startAt: b.startAt,
-      intervalMs,
-      total: b.total,
-      done: 0,
-      nextAt: b.startAt + intervalMs / b.total,
-      fails: 0,
-      errors: [],
-      found: [],
-    });
+    await col.replaceOne(
+      { _id },
+      {
+        id: crypto.randomUUID(), topic: b.topic, keywords: b.keywords, purpose: b.purpose, email: b.email,
+        startAt: b.startAt, intervalMs, total: b.total, done: 0, nextAt: b.startAt + intervalMs / b.total,
+        fails: 0, errors: [], status: "running", lockUntil: 0, found: [],
+      },
+      { upsert: true }
+    );
   }
-
-  return NextResponse.json({ job: publicJob(readJob()) });
+  return NextResponse.json({ job: publicJob(await col.findOne({ _id })) });
 }
