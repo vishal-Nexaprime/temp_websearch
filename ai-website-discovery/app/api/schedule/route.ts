@@ -2,7 +2,7 @@ import { NextResponse, connection } from "next/server";
 import { z } from "zod";
 import { publicJob, readJob, writeJob } from "../../lib/scheduler";
 
-const Keywords = z.array(z.string().trim().min(2).max(60)).max(5);
+const Keywords = z.array(z.string().trim().min(2).max(60)).max(15);
 const Body = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("start"),

@@ -120,6 +120,7 @@ export async function evaluateBatch(keyword: string, items: RawResult[], ctx?: F
     scored.push({
       url: item.url, // always our own URL, never the model's
       type: item.type,
+      title: item.title,
       order: item.order,
       description: (p.data.d?.trim() || item.snippet.slice(0, 140) || item.title || "Website").slice(0, 200),
       keywordRelevance: p.data.k,

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { discoverAndRank, type SearchPayload } from "./search";
-import { finalScore, type Scored } from "./scoring";
+import { finalScore, matchKeywords, cardScore, type Scored } from "./scoring";
 import { sendResultsMail } from "./mailer";
 
 export interface Job {
@@ -36,27 +36,22 @@ function rankAll(job: Job) {
     const key = urlKey(item.url);
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
-
-  const ranked = [...groups.values()].map((items) => {
-    const best = items.reduce((a, b) => (finalScore(b) > finalScore(a) ? b : a));
-    const text = items.map((i) => `${i.url} ${i.description}`).join(" ").toLowerCase();
-    const matched = job.keywords.filter(
-      (k) => text.includes(k.toLowerCase()) || items.some((i) => i.matched?.includes(k))
-    );
-    const coverage = job.keywords.length ? (matched.length / job.keywords.length) * 0.5 : 0;
-    const repeats = Math.min(0.3, (new Set(items.map((i) => i.run)).size - 1) * 0.1);
-    return { best, matched, quality: finalScore(best), score: finalScore(best) + coverage + repeats };
-  });
-  ranked.sort((a, b) => b.score - a.score || b.quality - a.quality || a.best.order - b.best.order);
-
-  const good = ranked.filter((r) => r.quality >= 2);
-  return (good.length >= 5 ? good : ranked).slice(0, 50).map((r, i) => ({
-    rank: i + 1,
-    url: r.best.url,
-    description: r.best.description,
-    type: r.best.type,
-    matched: r.matched,
-  }));
+  return [...groups.values()]
+    .map((items) => {
+      const best = items.reduce((a, b) => (finalScore(b) > finalScore(a) ? b : a));
+      const text = items.map((i) => `${i.title ?? ""} ${i.description} ${i.url}`).join(" ");
+      const matched = matchKeywords(text, job.keywords, items.flatMap((i) => i.matched ?? []));
+      const score = cardScore(finalScore(best), matched.length, job.keywords.length);
+      const repeats = Math.min(0.3, (new Set(items.map((i) => i.run)).size - 1) * 0.1);
+      return { best, matched, score, order: score + repeats };
+    })
+    .filter((r) => r.score > 1)
+    .sort((a, b) => b.order - a.order)
+    .slice(0, 50)
+    .map((r, i) => ({
+      rank: i + 1, url: r.best.url, title: r.best.title, description: r.best.description,
+      type: r.best.type, matched: r.matched, score: r.score,
+    }));
 }
 
 export function publicJob(job: Job | null) {

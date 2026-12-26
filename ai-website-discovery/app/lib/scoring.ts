@@ -16,6 +16,7 @@ export const ScoreSchema = z.object({
   focusMatch: score.optional(),
   freshness: score.optional(),
   matched: z.array(z.string()).optional(),
+  title: z.string().optional(),
 });
 export type Scored = z.infer<typeof ScoreSchema>;
 
@@ -58,34 +59,30 @@ export function mergePool(previous: Scored[], incoming: Scored[], cap = 100): Sc
   return [...best.values()].sort((a, b) => finalScore(b) - finalScore(a)).slice(0, cap);
 }
 
-/** limit = how many results the person asked to see (3-50). Without it the MAX_FINAL_RESULTS setting is used. */
-export function rankResults(items: Scored[], limit?: number): PublicResult[] {
-  const showScore = process.env.SHOW_SCORES === "true";
-  const minScore = envNum("MIN_SCORE", 2);
-  const maxFinal = limit ?? envNum("MAX_FINAL_RESULTS", 20);
-  const MIN_KEEP = Math.min(5, maxFinal); // a niche keyword never returns an empty page
+export function matchKeywords(text: string, keywords: string[], known: string[] = []) {
+  const split = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}+#]+/u).filter(Boolean);
+  const words = new Set(split(text));
+  return keywords.filter((k) => known.includes(k) || split(k).every((w) => words.has(w)));
+}
 
-  const sorted = items
-    .map((i) => ({ ...i, score: finalScore(i) }))
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        (b.focusMatch ?? 0) - (a.focusMatch ?? 0) ||
-        b.keywordRelevance - a.keywordRelevance ||
-        b.sourceReliability - a.sourceReliability ||
-        a.order - b.order ||
-        a.url.localeCompare(b.url)
-    );
+// score out of 5: 70% quality, 30% keywords covered (5 matches = full marks)
+export function cardScore(quality: number, matched: number, total: number) {
+  const score = total ? quality * 0.7 + Math.min(1, matched / Math.min(total, 5)) * 1.5 : quality;
+  return Math.round(score * 10) / 10;
+}
 
-  const good = sorted.filter((i) => i.score >= minScore);
-  const kept = (good.length >= MIN_KEEP ? good : sorted.slice(0, MIN_KEEP)).slice(0, maxFinal);
+/** limit = how many results the person asked to see. Results scoring 1 or less are hidden. */
+export function rankResults(items: Scored[], limit?: number, keywords: string[] = []): PublicResult[] {
+  const all = items
+    .map((i) => {
+      const matched = matchKeywords(`${i.title ?? ""} ${i.description} ${i.url}`, keywords, i.matched);
+      return { ...i, matched, score: cardScore(finalScore(i), matched.length, keywords.length) };
+    })
+    .filter((i) => i.score > 1)
+    .sort((a, b) => b.score - a.score || b.matched.length - a.matched.length || a.order - b.order);
 
-  return kept.map((i, idx) => ({
-    rank: idx + 1, // one overall ranking
-    url: i.url,
-    description: i.description,
-    type: i.type,
-    ...(i.matched && i.matched.length ? { matched: i.matched } : {}),
-    ...(showScore ? { score: i.score } : {}),
+  return all.slice(0, limit ?? envNum("MAX_FINAL_RESULTS", 20)).map((i, idx) => ({
+    rank: idx + 1, url: i.url, title: i.title, description: i.description,
+    type: i.type, matched: i.matched, score: i.score,
   }));
 }

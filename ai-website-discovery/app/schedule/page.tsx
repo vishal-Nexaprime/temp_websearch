@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import Navbar from "../components/Navbar";
+import IntervalCalendar from "../components/IntervalCalendar";
 
 const UNITS = { hours: 1, days: 24, weeks: 168 } as const;
 type Unit = keyof typeof UNITS;
@@ -73,15 +74,29 @@ export default function SchedulePage() {
           </label>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700">
-              Interval length
-              <input type="number" min="0.1" step="any" value={s.value} onChange={(e) => setS({ ...s, value: e.target.value })} className={input} />
-            </label>
+            {s.unit === "hours" || !now ? (
+              <label className="block text-sm font-medium text-slate-700">
+                Interval length
+                <input type="number" min="0.1" step="any" value={s.value} onChange={(e) => setS({ ...s, value: e.target.value })} className={input} />
+              </label>
+            ) : (
+              <IntervalCalendar
+                start={(() => {
+                  const d = new Date(now);
+                  const [h, m] = (s.time || "23:59").split(":").map(Number);
+                  if (s.time && d.getHours() * 60 + d.getMinutes() > h * 60 + m) d.setDate(d.getDate() + 1);
+                  return d;
+                })()}
+                unit={s.unit}
+                value={Number(s.value)}
+                onChange={(n) => setS({ ...s, value: String(n) })}
+              />
+            )}
             <div className="mt-2 grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
               {(Object.keys(UNITS) as Unit[]).map((u) => (
                 <button
                   key={u}
-                  onClick={() => setS({ ...s, unit: u })}
+                  onClick={() => setS({ ...s, unit: u, value: u === "hours" ? "24" : "1" })}
                   className={`rounded-lg py-1.5 text-sm font-medium capitalize ${s.unit === u ? "bg-white text-indigo-700 shadow" : "text-slate-500"}`}
                 >
                   {u}

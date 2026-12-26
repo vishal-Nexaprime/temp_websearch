@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 
-export const MAX_FOCUS = 5;
+export const MAX_FOCUS = 15;
 const SUGGESTIONS = [""];
 const PURPOSES = ["", "LinkedIn post", "Blog article", "Newsletter", "Learning"];
 

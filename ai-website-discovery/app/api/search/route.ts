@@ -14,7 +14,7 @@ const Body = z.object({
   refresh: z.boolean().optional(),
   limit: z.number().int().min(3).max(50).optional(), // how many results the person wants to see
   // focus keywords: at most 5 (one search each = the 5 credits one search costs)
-  focus: z.array(z.string().trim().min(2, "Each focus keyword needs at least 2 characters.").max(60, "A focus keyword is too long.")).max(5, "Use at most 5 focus keywords.").optional(),
+  focus: z.array(z.string().trim().min(2, "Each focus keyword needs at least 2 characters.").max(60, "A focus keyword is too long.")).max(15, "Use at most 15 focus keywords.").optional(),
   purpose: z.string().trim().max(80).optional(), // e.g. "LinkedIn post"
 });
 
@@ -50,7 +50,7 @@ export async function POST(req: Request) {
     const { payload, cached, cachedAt } = await getOrCompute(cacheKey, Boolean(refresh), (previous) =>
       discoverAndRank(keyword, { limit, previous, focus, purpose })
     );
-    const results = rankResults(payload.pool, limit); // the list is cut to the requested count here, at no credit cost
+    const results = rankResults(payload.pool, limit, focus); // the list is cut to the requested count here, at no credit cost
     const meta: SearchMeta = {
       source: cached ? "cached" : "live",
       durationMs: Date.now() - t0,

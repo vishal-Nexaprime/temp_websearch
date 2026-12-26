@@ -34,7 +34,7 @@ export async function discoverAndRank(
   let groqCalls = 0;
   let tokens = 0;
   if (focus.length > 0 && !plan) {
-    const planned = await planQueries(keyword, focus, opts.purpose);
+    const planned = await planQueries(keyword, groupKeywords(focus), opts.purpose);
     plan = planned.plan;
     groqCalls += 1;
     tokens += planned.tokens ?? 0;
@@ -74,4 +74,12 @@ export async function discoverAndRank(
     added = rankResults(pool, opts.limit).filter((r) => !before.has(r.url)).length;
   }
   return { pool, found: raw.length, groqCalls, tokens: tokens || undefined, provider, round, added, noNew: false, plan };
+}
+
+// up to 15 keywords become at most 5 searches
+function groupKeywords(list: string[]) {
+  const size = Math.ceil(list.length / 5);
+  const groups: string[] = [];
+  for (let i = 0; i < list.length; i += size) groups.push(list.slice(i, i + size).join(", "));
+  return groups;
 }

@@ -34,6 +34,7 @@ export interface FocusPlan {
 export interface PublicResult {
   rank: number; // single overall rank
   url: string;
+  title?: string;
   description: string;
   type: string;
   score?: number; // only present when SHOW_SCORES=true

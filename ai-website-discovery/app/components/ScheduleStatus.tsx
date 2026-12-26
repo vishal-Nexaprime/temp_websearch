@@ -54,7 +54,7 @@ export default function ScheduleStatus({ job, onCancel }: Props) {
         {job.done} of {job.total} searches done. Ends {new Date(end).toLocaleString()}
       </p>
       <p className="mt-2 text-sm text-slate-600">
-        Next search uses: <b>{job.keywords.join(", ") || "topic only"}</b>. Add more in Focus keywords above (up to 5).
+        Next search uses: <b>{job.keywords.join(", ") || "topic only"}</b>. Add more in Focus keywords above (up to 15).
       </p>
       {job.errors.length > 0 && <p className="text-sm text-red-600">{job.errors.at(-1)}</p>}
     </section>

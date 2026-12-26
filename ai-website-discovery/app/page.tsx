@@ -47,7 +47,7 @@ export default function Home() {
       const saved = Number(localStorage.getItem(LIMIT_KEY));
       if (Number.isFinite(saved) && saved >= 3 && saved <= 50) setLimit(saved);
       const f = JSON.parse(localStorage.getItem(FOCUS_KEY) ?? "[]");
-      if (Array.isArray(f)) setFocus(f.filter((x) => typeof x === "string").slice(0, 5));
+      if (Array.isArray(f)) setFocus(f.filter((x) => typeof x === "string").slice(0, 15));
       setPurpose(localStorage.getItem(PURPOSE_KEY) ?? "");
     } catch {}
   }, []);
