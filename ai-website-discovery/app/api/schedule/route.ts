@@ -1,8 +1,12 @@
-import { NextResponse } from "next/server";
+import { after,NextResponse } from "next/server";
 import { z } from "zod";
-import { publicJob } from "../../lib/scheduler";
+import { publicJob, runDue } from "../../lib/scheduler";
 import { jobs } from "../../lib/db";
 
+
+
+
+export const maxDuration = 300;
 const Keywords = z.array(z.string().trim().min(2).max(60)).max(15);
 const Body = z.discriminatedUnion("action", [
   z.object({
@@ -23,6 +27,7 @@ const userId = (req: Request) => z.uuid().safeParse(req.headers.get("x-user-id")
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 export async function GET(req: Request) {
+  after(runDue); // start due searches in the background
   const _id = userId(req);
   if (!_id) return fail("Missing user id.");
   return NextResponse.json({ job: publicJob(await (await jobs()).findOne({ _id })) });
