@@ -33,15 +33,16 @@ function rankAll(job: Pick<Job, "found" | "keywords">) {
       const best = items.reduce((a, b) => (finalScore(b) > finalScore(a) ? b : a));
       const text = items.map((i) => `${i.title ?? ""} ${i.description} ${i.url}`).join(" ");
       const matched = matchKeywords(text, job.keywords, items.flatMap((i) => i.matched ?? []));
-      const score = cardScore(finalScore(best), matched.length, job.keywords.length);
+      const score = cardScore(best, matched.length, job.keywords.length);
       const repeats = Math.min(0.3, (new Set(items.map((i) => i.run)).size - 1) * 0.1);
-      return { best, matched, score, order: score + repeats };
+      const full = job.keywords.length > 0 && matched.length === job.keywords.length;
+      return { best, matched, score, full, order: score + repeats };
     })
     .filter((r) => r.score > 1)
-    .sort((a, b) => b.order - a.order)
+    .sort((a, b) => Number(b.full) - Number(a.full) || b.order - a.order || (b.best.date ?? "").localeCompare(a.best.date ?? ""))
     .slice(0, 50)
     .map((r, i) => ({
-      rank: i + 1, url: r.best.url, title: r.best.title, description: r.best.description,
+      rank: i + 1, url: r.best.url, title: r.best.title, date: r.best.date, description: r.best.description,
       type: r.best.type, matched: r.matched, score: r.score,
     }));
 }

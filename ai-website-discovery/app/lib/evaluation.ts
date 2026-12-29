@@ -12,6 +12,7 @@ const Row = z.object({
   r: n,
   t: n,
   d: z.string().optional(),
+  en: z.string().optional(), // English title for non-English pages
   // focus-keyword mode only
   f: n.optional(),
   n: n.optional(),
@@ -30,7 +31,7 @@ r = source reliability: official sites, release notes, maintainers, established 
 t = type fit for the purpose: sources a writer can cite or learn from (official docs, release notes, repositories, quality articles) score high
 m = list of the focus keyword numbers (as given) that the result genuinely covers; [] if none
 d = factual description from the snippet, max 110 characters
-Reply with JSON only: {"r":[{"i":0,"k":0,"f":0,"s":0,"n":0,"r":0,"t":0,"m":[],"d":""}]} with one entry per id. Do not repeat titles or URLs.`;
+Always write d in English. If the title is not in English, add "en": its English translation; otherwise omit en.\nReply with JSON only: {"r":[{"i":0,"k":0,"f":0,"s":0,"n":0,"r":0,"t":0,"m":[],"d":""}]} with one entry per id. Do not repeat titles or URLs.`;
 
 const SYSTEM = `You rank web search results for a keyword the way a search engine would, by usefulness to the searcher. Input lines: id|type|title|site/path|snippet.
 First infer what a person searching this keyword wants: to learn the topic, to find tools or products, or both. Judge every result against that same intent, whatever its source.
@@ -40,7 +41,7 @@ s = information value: does the page actually inform or deliver what the searche
 r = source reliability: official, established or expert sources are high; unknown or content-farm sources are lower; unsure = 2 or lower; HTTPS adds nothing
 t = resource type fit for the inferred intent: if the searcher wants to learn, docs, tutorials, guides, encyclopedia and papers score highest and plain tool pages lower; if they want tools, real applications and platforms score highest and articles lower; if both, both kinds can score high
 d = factual description from the snippet, max 110 characters.
-Reply with JSON only: {"r":[{"i":0,"k":0,"s":0,"r":0,"t":0,"d":""}]} with one entry per id. Do not repeat titles or URLs.`;
+Always write d in English. If the title is not in English, add "en": its English translation; otherwise omit en.\nReply with JSON only: {"r":[{"i":0,"k":0,"s":0,"r":0,"t":0,"d":""}]} with one entry per id. Do not repeat titles or URLs.`;
 
 const short = (u: string) => {
   try {
@@ -120,7 +121,8 @@ export async function evaluateBatch(keyword: string, items: RawResult[], ctx?: F
     scored.push({
       url: item.url, // always our own URL, never the model's
       type: item.type,
-      title: item.title,
+      title: p.data.en?.trim() || item.title,
+      date: item.date,
       order: item.order,
       description: (p.data.d?.trim() || item.snippet.slice(0, 140) || item.title || "Website").slice(0, 200),
       keywordRelevance: p.data.k,

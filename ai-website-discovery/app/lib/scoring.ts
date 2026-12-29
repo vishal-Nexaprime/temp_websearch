@@ -17,6 +17,7 @@ export const ScoreSchema = z.object({
   freshness: score.optional(),
   matched: z.array(z.string()).optional(),
   title: z.string().optional(),
+  date: z.string().optional(), // publish date, YYYY-MM-DD
 });
 export type Scored = z.infer<typeof ScoreSchema>;
 
@@ -65,24 +66,35 @@ export function matchKeywords(text: string, keywords: string[], known: string[] 
   return keywords.filter((k) => known.includes(k) || split(k).every((w) => words.has(w)));
 }
 
-// score out of 5: 70% quality, 30% keywords covered (5 matches = full marks)
-export function cardScore(quality: number, matched: number, total: number) {
-  const score = total ? quality * 0.7 + Math.min(1, matched / Math.min(total, 5)) * 1.5 : quality;
-  return Math.round(score * 10) / 10;
+// 5 = published in the last month; if there is no date, use the AI's freshness estimate
+export function recency(s: Scored): number {
+  const days = (Date.now() - Date.parse(s.date ?? "")) / 86_400_000;
+  if (!Number.isFinite(days)) return s.freshness ?? 2.5;
+  return days <= 30 ? 5 : days <= 90 ? 4 : days <= 180 ? 3 : days <= 365 ? 2 : 1;
 }
 
-/** limit = how many results the person asked to see. Results scoring 1 or less are hidden. */
+// score out of 5: quality 40%, keyword coverage 35%, latest 25%
+export function cardScore(s: Scored, matched: number, total: number) {
+  const quality = finalScore(s);
+  const value = total
+    ? quality * 0.4 + (matched / total) * 5 * 0.35 + recency(s) * 0.25
+    : quality * 0.7 + recency(s) * 0.3;
+  return Math.round(value * 10) / 10;
+}
+
+/** Results matching ALL keywords come first, then by score, then newest. */
 export function rankResults(items: Scored[], limit?: number, keywords: string[] = []): PublicResult[] {
   const all = items
     .map((i) => {
       const matched = matchKeywords(`${i.title ?? ""} ${i.description} ${i.url}`, keywords, i.matched);
-      return { ...i, matched, score: cardScore(finalScore(i), matched.length, keywords.length) };
+      const full = keywords.length > 0 && matched.length === keywords.length;
+      return { ...i, matched, full, score: cardScore(i, matched.length, keywords.length) };
     })
     .filter((i) => i.score > 1)
-    .sort((a, b) => b.score - a.score || b.matched.length - a.matched.length || a.order - b.order);
+    .sort((a, b) => Number(b.full) - Number(a.full) || b.score - a.score || (b.date ?? "").localeCompare(a.date ?? ""));
 
   return all.slice(0, limit ?? envNum("MAX_FINAL_RESULTS", 20)).map((i, idx) => ({
-    rank: idx + 1, url: i.url, title: i.title, description: i.description,
+    rank: idx + 1, url: i.url, title: i.title, date: i.date, description: i.description,
     type: i.type, matched: i.matched, score: i.score,
   }));
 }
