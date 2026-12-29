@@ -25,7 +25,7 @@ export function getSchedule() {
 } catch { return null; }
 }
 
-function getUserId() {
+export function getUserId() {
   let id = localStorage.getItem("discoverly:user");
   if (!id) localStorage.setItem("discoverly:user", (id = crypto.randomUUID()));
   return id;

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SearchResponse } from "../types/search";
 import ResultCard from "./ResultCard";
 import EmptyState from "./EmptyState";
+import ReportPanel from "./ReportPanel";
 
 function ago(ts: number) {
   const m = Math.round((Date.now() - ts) / 60000);
@@ -156,6 +157,8 @@ export default function SearchResults({ data, onRefresh, busy, limit, onLimitCha
           })}
         </div>
       )}
+
+      {!data.demo && <ReportPanel key={data.keyword} keyword={data.keyword} results={data.results} />}
 
       <ol className="space-y-3">
         {shown.map((r) => (

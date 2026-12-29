@@ -19,3 +19,9 @@ export async function jobs() {
   });
   return (await g.__mongo).db("discoverly").collection<Job>("jobs");
 }
+
+// same connection as jobs(), for other collections
+export async function database() {
+  await jobs();
+  return (await g.__mongo!).db("discoverly");
+}

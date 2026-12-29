@@ -1,7 +1,7 @@
 {
   "settings": {
     "mode": "manual",
-    "selected": "firecrawl"
+    "selected": "exa"
   },
   "tools": {
     "tavily": {
@@ -13,7 +13,7 @@
       "searches": 26,
       "lastUsedAt": "2026-12-23T05:36:42.621Z",
       "source": "api",
-      "syncedAt": "2026-12-29T07:28:08.724Z",
+      "syncedAt": "2026-12-29T10:34:23.030Z",
       "syncError": null,
       "refreshAt": null,
       "refreshKind": "assumed",
@@ -21,12 +21,12 @@
     },
     "exa": {
       "limit": 2500,
-      "used": 260,
+      "used": 265,
       "resetDay": 16,
       "cycleStart": "2026-12-16",
       "configuredByUser": true,
-      "searches": 31,
-      "lastUsedAt": "2026-12-29T07:26:36.687Z",
+      "searches": 32,
+      "lastUsedAt": "2026-12-29T11:31:54.919Z",
       "source": "local",
       "syncedAt": null,
       "syncError": null,
@@ -35,15 +35,15 @@
       "balanceUsd": null
     },
     "firecrawl": {
-      "limit": 1921,
-      "used": 5,
+      "limit": 1884,
+      "used": 0,
       "resetDay": 18,
       "cycleStart": "2026-12-18",
       "configuredByUser": true,
-      "searches": 10,
-      "lastUsedAt": "2026-12-29T07:28:38.465Z",
+      "searches": 12,
+      "lastUsedAt": "2026-12-29T10:22:22.971Z",
       "source": "api",
-      "syncedAt": "2026-12-29T07:28:08.926Z",
+      "syncedAt": "2026-12-29T10:34:23.079Z",
       "syncError": null,
       "refreshAt": "2027-01-18",
       "refreshKind": "api",
